@@ -308,12 +308,57 @@ const DOC = {
   ok(/Markdown으로 복사/.test(menuText) && !/문서 JSON 복사/.test(docMenuText) && /사본 다운로드/.test(docMenuText), '페이지 메뉴는 Markdown 복사, 문서 메뉴는 사본 다운로드(문서 JSON 복사는 없음)', { menuText, docMenuText })
   await page.keyboard.press('Escape')
 
+  // ---------- 사이드바 페이지 메뉴(오른쪽 클릭) → 그 페이지를 파일로 ----------
+  await load(DOC, 'q1') // 지금 페이지는 "다른 최상위", 내보낼 것은 사이드바에서 고른 루트 페이지
+  await page.evaluate(() => localStorage.setItem('offidia:export', JSON.stringify({ format: 'md', scope: 'all' })))
+  await page.click('.tnode[data-id="p1"] .tt', { button: 'right' })
+  ok(await page.isVisible('.menu .item:has-text("내보내기")'), '페이지 메뉴(오른쪽 클릭)에 내보내기')
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  const pmOpts = await page.evaluate(() => [...document.querySelectorAll('.modal .x-row:nth-child(2) option')].map((o) => [o.value, o.textContent]))
+  ok(pmOpts.length === 2 && pmOpts[0][0] === 'page' && /루트: 페이지\/1/.test(pmOpts[0][1]) && pmOpts[1][0] === 'subtree' && /7쪽/.test(pmOpts[1][1]), '페이지 메뉴: 범위는 고른 페이지 · 하위 포함만(전체 작업 공간 없음)', pmOpts)
+  ok(await page.evaluate(() => document.querySelector('.modal .x-row:nth-child(2) select').value) === 'page', '페이지 메뉴: 기억된 "전체"는 "이 페이지"로')
+  await page.selectOption('.modal .x-row:nth-child(2) select', 'subtree')
+  ;[dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary')])
+  ok(dl.suggestedFilename() === '루트_ 페이지_1.zip', '페이지 메뉴: 고른 페이지 이름의 zip', dl.suggestedFilename())
+  await dl.saveAs(path.join(DIR, 'dl-pm.zip'))
+  let pmz = {}
+  try { const z = readZip(fs.readFileSync(path.join(DIR, 'dl-pm.zip'))); pmz = { bad: z.bad, names: z.names } } catch (e) { pmz = { err: e.message } }
+  ok(pmz.bad === null && pmz.names.length === 8 && pmz.names.includes('루트 페이지 1.md') && pmz.names.includes('루트 페이지 1/하위 (둘)/손자.md') && !pmz.names.some((n) => /다른 최상위/.test(n)), '페이지 메뉴: 지금 페이지가 아니라 고른 페이지와 그 하위를 내보냄', pmz)
+  ok(await page.evaluate(() => document.querySelector('.page-title').textContent) === '다른 최상위', '페이지 메뉴: 내보내도 지금 페이지는 그대로')
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('offidia:export')).scope) === 'all', '페이지 메뉴의 범위가 문서 메뉴의 "전체" 기억을 덮지 않음')
+  // ⋯ 단추로 연 메뉴도 같다. HTML 한 파일
+  await page.hover('.tnode[data-id="p1"]')
+  await page.click('.tnode[data-id="p1"] button[title="페이지 메뉴"]')
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  await page.selectOption('.modal .x-row:nth-child(1) select', 'html')
+  ;[dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary')])
+  ok(dl.suggestedFilename() === '루트 페이지 1.html', '페이지 메뉴(⋯): HTML 한 파일', dl.suggestedFilename())
+  const pmHtml = fs.readFileSync(await dl.path(), 'utf8')
+  ok(/<h1 class="page-title">루트: 페이지\/1<\/h1>/.test(pmHtml) && !/다른 최상위/.test(pmHtml), '페이지 메뉴(⋯): 고른 페이지의 HTML')
+  // 스크립트 API도 기준 페이지를 받는다
+  const apiPm = await exportFiles({ format: 'md', scope: 'page', page: 'p3' })
+  ok(apiPm.length === 1 && apiPm[0].name === '손자.md' && /^# 손자/.test(apiPm[0].text), 'API: page로 고른 페이지 내보내기', apiPm)
+  const apiBad = await exportFiles({ format: 'md', scope: 'page', page: 'nope' })
+  ok(apiBad.length === 1 && apiBad[0].name === '다른 최상위.md', 'API: 없는 page는 지금 페이지로', apiBad.map((f) => f.name))
+  // 보기 모드의 페이지 메뉴에도 있다(문서를 바꾸지 않는 항목)
+  const mode0 = await page.evaluate(() => window.offidia.status().mode)
+  await page.evaluate(() => window.offidia.setMode('view'))
+  await page.click('.tnode[data-id="p1"] .tt', { button: 'right' })
+  const viewMenu = await page.textContent('.menu')
+  ok(/내보내기/.test(viewMenu) && !/삭제/.test(viewMenu), '보기 모드 페이지 메뉴에도 내보내기', viewMenu)
+  await page.keyboard.press('Escape')
+  if (mode0 === 'edit') await page.evaluate(() => window.offidia.setMode('edit'))
+  ok(await page.evaluate(() => window.offidia.status().mode) === mode0, '모드 되돌림', mode0)
+  await load()
+
   // ---------- PDF (인쇄) ----------
   await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++ } })
   await page.click('.ws-name')
   await page.click('.menu .item:has-text("내보내기")')
   await page.selectOption('.modal .x-row:nth-child(1) select', 'pdf')
-  ok(await page.evaluate(() => document.querySelectorAll('.modal .x-row')[3].hidden), '대화상자: PDF에서는 CSV 옵션 숨김')
+  ok(await page.evaluate(() => [...document.querySelectorAll('.modal .x-row')].find((r) => r.textContent.includes('CSV로')).hidden), '대화상자: PDF에서는 CSV 옵션 숨김')
   await page.selectOption('.modal .x-row:nth-child(2) select', 'subtree')
   await page.click('.modal .acts button.primary')
   await page.waitForFunction(() => window.__printed === 1)
@@ -334,6 +379,80 @@ const DOC = {
   ok(pdf.length > 5000 && pages >= 7, 'PDF: 실제 PDF 렌더(쪽 수 ≥ 7)', { size: pdf.length, pages })
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
   ok(await page.evaluate(() => !document.querySelector('.print-root') && !document.body.classList.contains('x-printing') && /시험 공간/.test(document.title)), 'PDF: 인쇄 뒤 정리')
+
+  // ---------- 링크된 페이지도 함께 ----------
+  // 회의록 → 기획서(멘션) · 메모(멘션 + 하위 페이지 블록) · 표에서 링크(표의 칸). 기획서 → 먼 페이지(두 단계라 넣지 않는다)
+  const LDOC = { format: 'offidia/notes', version: 1, title: '링크', home: 'a', pages: [
+    { id: 'a', title: '회의록', parent: null, blocks: [
+      { id: 'a1', type: 'p', html: '참고 <a href="#p/b" data-page="b">기획서</a>, 하위 <a href="#p/c" data-page="c">메모</a>, 외부 <a href="https://example.com">사이트</a>' },
+      { id: 'a2', type: 'page', page: 'c' },
+      { id: 'a3', type: 'table', rows: [['<a href="#p/k" data-page="k">표 속 링크</a>', '칸']] },
+    ] },
+    { id: 'b', title: '기획서', parent: null, blocks: [{ id: 'b1', type: 'p', html: '더 멀리 <a href="#p/x" data-page="x">먼 페이지</a>' }] },
+    { id: 'c', title: '메모', parent: 'a', blocks: [{ id: 'c1', type: 'p', html: '위로 <a href="#p/a" data-page="a">회의록</a>, 옆 <a href="#p/b" data-page="b">기획서</a>' }] },
+    { id: 'k', title: '표에서 링크', parent: 'b', blocks: [] },
+    { id: 'x', title: '먼 페이지', parent: null, blocks: [] },
+    { id: 'n', title: '혼자', parent: null, blocks: [{ id: 'n1', type: 'p', html: '링크 없음' }] },
+  ] }
+  await load(LDOC, 'n')
+  const lnk = await exportFiles({ format: 'md', scope: 'page', page: 'a', linked: true })
+  const lnkMd = (n) => (lnk.find((f) => f.name === n) || {}).text || ''
+  ok(lnk.map((f) => f.name).sort().join('|') === '기획서.md|기획서/표에서 링크.md|회의록.md|회의록/메모.md', 'API linked: 한 단계 링크된 페이지만 더함(먼 페이지는 없음)', lnk.map((f) => f.name))
+  ok(lnkMd('회의록.md').includes('[기획서](기획서.md)') && lnkMd('회의록.md').includes('[메모](회의록/메모.md)') && lnkMd('회의록.md').includes('[표에서 링크](기획서/표에서%20링크.md)'), 'API linked: 링크가 함께 낸 파일로 이어짐', lnkMd('회의록.md'))
+  ok(/더 멀리 먼 페이지/.test(lnkMd('기획서.md')) && !/\]\(/.test(lnkMd('기획서.md')), 'API linked: 두 단계 링크는 글자로', lnkMd('기획서.md'))
+  ok((await exportFiles({ format: 'md', scope: 'page', page: 'a' })).map((f) => f.name).join('|') === '회의록.md', 'API: linked 없으면 그 페이지만')
+  const lnkHtml = await exportFiles({ format: 'html', scope: 'subtree', page: 'a', linked: true })
+  ok(lnkHtml.map((f) => f.name).sort().join('|') === '기획서.html|기획서/표에서 링크.html|회의록.html|회의록/메모.html' && /<a href="기획서.html">기획서<\/a>/.test(lnkHtml.find((f) => f.name === '회의록.html').text), 'API linked: HTML · 하위 포함에서도', lnkHtml.map((f) => f.name))
+  // 대화상자: 사이드바 오른쪽 클릭 → 내보내기
+  await page.evaluate(() => localStorage.setItem('offidia:export', JSON.stringify({ format: 'md', scope: 'page' })))
+  const lk = () => page.evaluate(() => {
+    const row = document.querySelector('.modal .x-linked-row'), box = document.querySelector('.modal .x-linked'), inp = row.querySelector('input')
+    return { rowHidden: row.hidden, hint: row.querySelector('.x-hint').textContent, checked: inp.checked, disabled: inp.disabled, boxHidden: box.hidden,
+      items: [...box.querySelectorAll('.x-linked-item')].map((n) => n.dataset.id + ':' + n.querySelector('.tt').textContent + (n.querySelector('small') ? ':' + n.querySelector('small').textContent : '')) }
+  })
+  await page.click('.tnode[data-id="a"] .tt', { button: 'right' })
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  let L = await lk()
+  ok(!L.rowHidden && L.hint === '+3쪽' && !L.checked && !L.disabled && L.boxHidden && !L.items.length, '링크된 페이지: 꺼 둔 채로는 더해질 쪽 수만', L)
+  await page.click('.modal .x-linked-row input')
+  L = await lk()
+  ok(L.checked && !L.boxHidden && L.items.join('|') === 'b:기획서|c:메모:회의록|k:표에서 링크:기획서', '링크된 페이지: 켜면 함께 나갈 페이지 목록(경로와 함께)', L)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: path.join(DIR, 'shot-export-linked.png') })
+  await page.selectOption('.modal .x-row:nth-child(2) select', 'subtree')
+  L = await lk()
+  ok(L.checked && L.hint === '+2쪽' && L.items.join('|') === 'b:기획서|k:표에서 링크:기획서', '링크된 페이지: 범위를 바꾸면 다시 셈(하위 페이지는 목록에서 빠짐)', L)
+  await page.selectOption('.modal .x-row:nth-child(2) select', 'page')
+  ;[dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary')])
+  ok(dl.suggestedFilename() === '회의록.zip', '링크된 페이지: 여러 파일이라 zip', dl.suggestedFilename())
+  let lz = {}
+  try { const z = readZip(fs.readFileSync(await dl.path())); lz = { bad: z.bad, names: z.names.slice().sort(), md: z.read('회의록.md').toString('utf8') } } catch (e) { lz = { err: e.message } }
+  ok(lz.bad === null && lz.names.join('|') === '기획서.md|기획서/표에서 링크.md|회의록.md|회의록/메모.md' && lz.md.includes('[기획서](기획서.md)'), '링크된 페이지: 받은 zip에 목록의 페이지가 다 있음', lz)
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('offidia:export')).linked === true), '링크된 페이지: 선택 기억')
+  // 링크가 없는 페이지: 기억된 선택이 켜져 있어도 끄고 막는다
+  await page.click('.tnode[data-id="n"] .tt', { button: 'right' })
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  L = await lk()
+  ok(!L.rowHidden && L.disabled && !L.checked && L.hint === '없음' && L.boxHidden, '링크된 페이지: 링크가 없으면 "없음"으로 막음', L)
+  await page.click('.modal .acts button:not(.primary)')
+  await page.waitForTimeout(150)
+  // 문서 메뉴의 "전체 작업 공간"에는 이미 다 들어 있다
+  await page.click('.ws-name')
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  await page.selectOption('.modal .x-row:nth-child(2) select', 'all')
+  L = await lk()
+  ok(L.rowHidden && L.boxHidden, '링크된 페이지: 전체 작업 공간에서는 숨김', L)
+  await page.click('.modal .acts button:not(.primary)')
+  await page.waitForTimeout(150)
+  // PDF: 링크된 페이지도 이어 찍고, 링크는 사본 안의 자리로
+  await page.evaluate(() => { window.__printed = 0; window.offidia.export({ format: 'pdf', scope: 'page', page: 'a', linked: true }) })
+  await page.waitForFunction(() => window.__printed === 1)
+  const lpr = await page.evaluate(() => ({ ids: [...document.querySelectorAll('.print-root article.xp')].map((a) => a.id), link: !!document.querySelector('.print-root a[href="#x-b"]'), far: !document.querySelector('.print-root a[href="#x-x"]'), title: document.title }))
+  ok(lpr.ids.join('|') === 'x-a|x-b|x-c|x-k' && lpr.link && lpr.far && lpr.title === '회의록', 'PDF linked: 링크된 페이지를 이어 찍음', lpr)
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
 
   // ---------- 붙여넣기(기존 Markdown 파서) 회귀 ----------
   await load({ format: 'offidia/notes', version: 1, title: 't', home: 'p1', pages: [{ id: 'p1', title: '시험', parent: null, blocks: [{ id: 'b1', type: 'p', html: '' }] }] })

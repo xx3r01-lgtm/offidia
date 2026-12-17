@@ -92,7 +92,7 @@ function valText(row, p) {
     case 'multi_select': return (Array.isArray(v) ? v : []).map((id) => (optOf(p, id) || {}).name).filter(Boolean).join(', ')
     case 'checkbox': return v ? '✓' : ''
     case 'date': return v ? fmtDateRange(v) : ''
-    case 'created_time': case 'last_edited_time': return v ? new Date(v).toLocaleString(UI_LOCALE) : ''
+    case 'created_time': case 'last_edited_time': return v ? new Date(v).toLocaleString(UI_DATE_LOCALE) : ''
     case 'person': case 'created_by': case 'last_edited_by': return (Array.isArray(v) ? v : []).map(personName).join(', ')
     case 'relation': return relRows(row, p).map((r) => r.title || tt('제목 없음')).join(', ')
     case 'files': return v.map((f) => f.name).join(', ')

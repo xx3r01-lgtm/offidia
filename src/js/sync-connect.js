@@ -121,7 +121,7 @@ async function adopt(handle, interactive, trusted = false, own = false) {
 // ---- 내용 맞추기: 고른 파일과 지금 화면이 다를 때 ------------------------------------------
 // 어느 쪽 내용을 남길지는 사용자가 고른다. 양쪽을 나란히 보여(문서 · 마지막 편집 · 페이지 수 · 무엇이 바뀌었는지)
 // 무엇이 덮어써지는지 알고 고르게 한다. 기본 단추(Enter)는 되돌릴 수 있는 "파일 내용 불러오기"(Ctrl+Z)다.
-const syncWhen = (ms) => { if (!ms) return ''; try { return new Date(ms).toLocaleString(UI_LOCALE, { dateStyle: 'medium', timeStyle: 'short' }) } catch { return new Date(ms).toLocaleString() } }
+const syncWhen = (ms) => { if (!ms) return ''; try { return new Date(ms).toLocaleString(UI_DATE_LOCALE, { dateStyle: 'medium', timeStyle: 'short' }) } catch { return new Date(ms).toLocaleString() } }
 const docEdited = (doc) => { const t = Date.parse(doc && doc.modified); return Number.isFinite(t) ? t : 0 }
 /** 두 문서의 페이지 차이(파일에 저장되는 모양 기준): 파일에만 · 화면에만 있는 페이지, 양쪽에 있지만 내용이 다른 페이지 */
 function pageDiff(fileDoc, screenDoc) {

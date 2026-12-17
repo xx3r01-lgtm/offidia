@@ -728,7 +728,7 @@ function notionEta(C, now = Date.now()) {
   e.at = now
   if (!e.text || now - e.shown >= 3000) {
     e.shown = now
-    e.text = tt('남은 시간 약 {left} · {at}쯤 끝남', { left: notionDur(e.end - now), at: new Date(e.end).toLocaleTimeString(UI_LOCALE, { hour: 'numeric', minute: '2-digit' }) })
+    e.text = tt('남은 시간 약 {left} · {at}쯤 끝남', { left: notionDur(e.end - now), at: new Date(e.end).toLocaleTimeString(UI_DATE_LOCALE, { hour: 'numeric', minute: '2-digit' }) })
   }
   return done + ' · ' + e.text
 }
@@ -1810,7 +1810,7 @@ function notionPickDialog(C, me, opt) {
   const img = h('select', { class: 'ni-img' }, h('option', { value: 'small' }, tt('WebP로 줄이기(권장)')), h('option', { value: 'normal' }, tt('WebP로 조금 줄이기')), h('option', { value: 'keep' }, tt('줄이지 않기')))
   img.value = run && IMPORT_WEBP_LEVELS.includes(run.img) ? run.img : IMPORT_WEBP_LEVELS.includes(saved.img) ? saved.img : 'small'
   const resume = h('input', { type: 'checkbox', class: 'ni-resume', checked: true })
-  const when = run ? new Date(Number(run.upd)).toLocaleString(UI_LOCALE, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+  const when = run ? new Date(Number(run.upd)).toLocaleString(UI_DATE_LOCALE, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
   const body = h('div', { class: 'x-form cl-form ni-form' },
     h('p', { class: 'x-note' }, (ws ? `${ws} · ` : '') + tt('통합이 볼 수 있는 맨 위 항목 {n}개입니다. 고른 항목의 하위 페이지 · 데이터베이스 · 그림까지 함께 가져옵니다.', { n: C.roots.length })),
     run ? h('div', { class: 'ni-again' },

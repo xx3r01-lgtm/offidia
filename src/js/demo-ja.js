@@ -6,7 +6,7 @@
 // - 'id::원문': 같은 원문을 그 id(블록 · 속성 · 보기 …) 안에서만 다르게 옮긴다.
 // - assets: 글자가 든 그림 · 파일(svg · csv)의 일본어판 data URL. 에셋 원본을 고치면 여기도 다시 만든다.
 DEMO_I18N.ja = {
-  src: '144939:1xqw84fyv4n',
+  src: '144969:1ipvaxbjh16',
   t: {
     // 문서
     'offidia 데모': 'offidiaデモ',

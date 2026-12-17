@@ -125,14 +125,14 @@ CLOUD.gdrive = {
     return (Array.isArray(j.files) ? j.files : []).filter((f) => isObj(f) && !f.trashed).map(gdMeta)
   },
   stat: gdStat,
-  /** 내려받은 뒤 버전을 다시 보고, 그 사이 바뀌었으면 한 번 더 받는다(내용과 버전을 맞춘다) */
-  async read(ref, known, signal, as) {
-    let want = known && known.rev
+  /** 내려받은 뒤 버전을 다시 보고, 그 사이 바뀌었으면 한 번 더 받는다(내용과 버전을 맞춘다). onProgress(got, total): 받은 바이트 */
+  async read(ref, known, signal, as, onProgress) {
+    let want = known && known.rev, size = known && known.size
     for (let i = 0; ; i++) {
-      const res = await gdCall(gdFile(ref.id) + '?alt=media', { timeout: CLOUD_UPLOAD_TIMEOUT, signal, as }, tt('내려받기', null, 'op'))
+      const res = await gdCall(gdFile(ref.id) + '?alt=media', { timeout: CLOUD_UPLOAD_TIMEOUT, signal, as, progress: onProgress, size }, tt('내려받기', null, 'op'))
       const m = await gdStat(ref, signal)
       if (!want || m.rev === want || i >= 2) return { text: res.body, ...m }
-      want = m.rev
+      want = m.rev; size = m.size
     }
   },
   /** 쓰기 직전에 버전을 확인한다. 다르면 ConflictError. onProgress(sent, total): 올린 바이트(저장 진행) */

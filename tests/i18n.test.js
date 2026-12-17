@@ -57,6 +57,50 @@ const DOC = { format: 'offidia/notes', version: 1, title: 'Workspace', home: 'h'
       eq('지원하지 않는 언어(프랑스어) → en', await T.ev(() => window.__ev('UI_LANG')), 'en')
       await T.ctx.close()
     }
+    // ---- 지역 형식: 브라우저 지역(en-AU · en-GB)을 따르고, 고른 값이 앞선다 ----
+    {
+      const T = await open('en-AU')
+      eq('en-AU → 날짜 지역 en-AU, 숫자는 en-US', await T.ev(() => [window.__ev('UI_LANG'), window.__ev('UI_DATE_LOCALE'), window.__ev('UI_LOCALE')]), ['en', 'en-AU', 'en-US'])
+      eq('en-AU: 날짜는 일/월/연', await T.ev(() => window.__ev('[new Date(2026, 11, 15).toLocaleDateString(UI_DATE_LOCALE), fmtYMD(2026, 12, 15)]')), ['15/12/2026', '15 Dec 2026'])
+      ok(await T.ev(() => window.__ev('moreMenuExtra(document.body).some((x) => x.label === "Date format")')), 'en: ⋯ 메뉴에 Date format')
+      await T.ctx.close()
+    }
+    {
+      const T = await open('en-GB')
+      eq('en-GB: 24시간제', await T.ev(() => window.__ev('[fmtHM(15, 5), fmtHM(0, 0)]')), ['15:05', '00:00'])
+      await T.ctx.close()
+    }
+    {
+      const T = await open('en-US')
+      await T.ev(() => localStorage.setItem('offidia:region', '"en-GB"')); await T.page.reload(); await T.page.waitForFunction(() => !!window.offidia)
+      eq('고른 지역 형식이 브라우저 지역보다 앞선다', await T.ev(() => window.__ev('UI_DATE_LOCALE')), 'en-GB')
+      await T.ev(() => window.__ev('openUiRegionMenu({ left: 100, top: 100, right: 100, bottom: 100, width: 0, height: 0 })')); await T.w(300)
+      const text = await T.ev(() => [...document.querySelectorAll('.menu')].map((m) => m.innerText).join('\n'))
+      const checked = await T.ev(() => [...document.querySelectorAll('.menu [aria-checked=true]')].map((e) => e.innerText).join('|'))
+      ok(/Date format/.test(text) && /Use browser setting/.test(text) && /^United Kingdom/.test(checked) && /Australia/.test(text) && /12\/15\/2026/.test(text), 'date format menu', [text, checked])
+      await Promise.all([T.page.waitForNavigation(), T.ev(() => { const it = [...document.querySelectorAll('.menu .lb')].find((e) => e.firstChild && e.firstChild.textContent.trim() === 'Australia'); it.closest('[class*=mi], button, [role=menuitem]').click() })])
+      await T.page.waitForFunction(() => !!window.offidia)
+      eq('picked Australia', await T.ev(() => [localStorage.getItem('offidia:region'), window.__ev('UI_DATE_LOCALE')]), ['"en-AU"', 'en-AU'])
+      await T.ctx.close()
+    }
+    {
+      const T = await open('ko-KR', () => localStorage.setItem('offidia:region', '"en-GB"'))
+      eq('다른 언어용으로 고른 지역은 쓰지 않는다', await T.ev(() => window.__ev('UI_DATE_LOCALE')), 'ko-KR')
+      eq('ko: 고를 지역이 하나뿐이면 ⋯ 메뉴에 날짜 형식이 없다', await T.ev(() => window.__ev('[uiRegionChoices().length, moreMenuExtra(document.body).some((x) => x.label === "날짜 형식")]')), [1, false])
+      await T.ctx.close()
+    }
+    // ---- 숫자는 지역을 따르지 않는다: 소수점이 쉼표인 지역에서도 보인 숫자를 다시 읽으면 같은 값(칸 복사 → 붙여넣기, CSV, 차트) ----
+    for (const loc of ['en-ZA', 'en-CH']) {
+      const T = await open(loc)
+      eq(loc + ': 날짜만 지역, 숫자는 en-US', await T.ev(() => window.__ev('[UI_DATE_LOCALE, UI_LOCALE, fmtNumber(1234.5, "comma")]')), [loc, 'en-US', '1,234.5'])
+      eq(loc + ': 숫자 · 날짜를 보인 글자에서 다시 읽기', await T.ev(() => window.__ev('[fromText({ type: "number" }, fmtNumber(1234.5, "comma")), fromText({ type: "date" }, fmtDateRange("2026-03-04/2026-03-09"))]')), [1234.5, '2026-03-04/2026-03-09'])
+      await T.ctx.close()
+    }
+    {
+      const T = await open('zh-TW')
+      eq('zh-TW: 날짜는 지역, 정렬은 간체(병음) 그대로', await T.ev(() => window.__ev('[UI_DATE_LOCALE, UI_LOCALE, ["张", "李", "王"].sort(cmpText).join("")]')), ['zh-TW', 'zh-CN', '李王张'])
+      await T.ctx.close()
+    }
     {
       const T = await open('ko-KR', () => localStorage.setItem('offidia:lang', '"en"'))
       eq('저장한 설정이 브라우저 언어보다 앞선다', await T.ev(() => window.__ev('UI_LANG')), 'en')

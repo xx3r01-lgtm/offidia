@@ -7,7 +7,7 @@ const LIB_MAX = 500 // 한 번에 그리는 줄 수(넘으면 검색으로 좁�
 const libDay = (t) => {
   if (!t) return ''
   const d = new Date(t)
-  return t >= dayStart() ? d.toLocaleTimeString(UI_LOCALE, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(UI_LOCALE)
+  return t >= dayStart() ? d.toLocaleTimeString(UI_DATE_LOCALE, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(UI_DATE_LOCALE)
 }
 function libPages(sec) {
   if (sec === 'fav') return favPages()

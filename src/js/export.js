@@ -26,13 +26,40 @@ function dataUrlBytes(url) {
 function exportOpts(o) {
   o = isObj(o) ? o : {}
   const format = ['md', 'html', 'pdf'].includes(o.format) ? o.format : 'md'
-  return { format, scope: ['page', 'subtree', 'all'].includes(o.scope) ? o.scope : 'page', images: o.images !== false, csv: o.csv != null ? !!o.csv : format === 'md' }
+  return { format, scope: ['page', 'subtree', 'all'].includes(o.scope) ? o.scope : 'page', images: o.images !== false, csv: o.csv != null ? !!o.csv : format === 'md',
+    page: typeof o.page === 'string' && pageById(o.page) ? o.page : null, linked: !!o.linked }
 }
-function exportSet(scope) {
-  const cur = curPage()
-  const noTpl = (list) => list.filter((p) => !p.tpl || p === cur) // 행 템플릿은 내보내지 않는다(지금 페이지가 템플릿일 때만)
+/** 내보낼 기준 페이지: o.page(페이지 메뉴에서 고른 페이지)가 있으면 그 페이지, 없으면 지금 페이지 */
+const exportRoot = (o) => (o && o.page && pageById(o.page)) || curPage()
+/** 내보낼 페이지들. linked면 그 페이지들이 링크한 페이지(exportLinked)를 뒤에 더한다(전체 작업 공간에는 이미 다 있다). */
+function exportSet(scope, cur = curPage(), linked = false) {
+  const noTpl = (list) => list.filter((p) => !p.tpl || p === cur) // 행 템플릿은 내보내지 않는다(기준 페이지가 템플릿일 때만)
   const tplEd = tplEditIds() // 템플릿 편집용 페이지는 전체 내보내기에 넣지 않는다(그 페이지를 열어 두고 내보낼 때만)
-  return scope === 'all' ? noTpl(S.doc.pages).filter((p) => !tplEd.has(p.id) || tplEd.has(cur.id)) : scope === 'subtree' ? noTpl([cur, ...pageDescendants(cur.id)]) : [cur]
+  if (scope === 'all') return noTpl(S.doc.pages).filter((p) => !tplEd.has(p.id) || tplEd.has(cur.id))
+  const set = scope === 'subtree' ? noTpl([cur, ...pageDescendants(cur.id)]) : [cur]
+  return linked ? [...set, ...exportLinked(set)] : set
+}
+/** "링크된 페이지도 함께": set의 본문이 멘션(a[data-page]) · 페이지 링크 블록으로 가리키는 다른 페이지. 한 단계만이다 —
+ *  더한 페이지가 다시 가리키는 페이지는 넣지 않는다(그 링크는 내보낼 때 글자로 남는다). 행 템플릿 · 템플릿 편집용 페이지는 뺀다.
+ *  차례는 본문에서 처음 나온 차례. 대화상자의 미리 보기와 실제 내보내기가 같은 목록을 쓴다. */
+function exportLinked(set) {
+  const have = new Set(set.map((p) => p.id)), tplEd = tplEditIds(), out = []
+  const add = (id) => {
+    const q = id ? pageById(id) : null
+    if (!q || have.has(q.id) || q.tpl || tplEd.has(q.id)) return
+    have.add(q.id)
+    out.push(q)
+  }
+  const d = INERT.createElement('div')
+  const scan = (html) => { // mapBlockHtml에 넘기지만 같은 글을 돌려주므로 블록은 바뀌지 않는다
+    if (html.includes('data-page')) { d.innerHTML = html; for (const a of d.querySelectorAll('a[data-page]')) add(a.getAttribute('data-page')) }
+    return html
+  }
+  for (const p of set) for (const b of p.blocks || []) {
+    if (b.type === 'page') add(b.page)
+    mapBlockHtml(b, scan) // 글 · 캡션 · 표의 칸(exportRelink가 링크를 바꾸는 자리와 같다)
+  }
+  return out
 }
 /** 글 안의 멘션을 내보낼 링크로: link(id)가 주소를 주면 보통 링크, 아니면 제목 글자만 */
 function exportRelink(html, link) {
@@ -93,8 +120,15 @@ function exportMdBlocks(p, ctx) {
   }
   return out
 }
+/** 태그 → 프런트매터(옵시디언과 같은 tags 목록). 태그가 없으면 '' */
+function exportTagsYaml(p) {
+  const tags = pageTags(p)
+  if (!tags.length) return ''
+  const item = (t) => '  - ' + (/^[\p{L}_][\p{L}\p{N}_/.-]*(?: [\p{L}\p{N}_/.-]+)*$/u.test(t) && !/^(true|false|null|yes|no|on|off)$/i.test(t) ? t : JSON.stringify(t))
+  return '---\ntags:\n' + tags.map(item).join('\n') + '\n---\n\n'
+}
 function exportPageMd(p, ctx) {
-  const head = '# ' + (p.title || tt('제목 없음')) + '\n\n'
+  const head = exportTagsYaml(p) + '# ' + (p.title || tt('제목 없음')) + '\n\n'
   if (p.db) return head + dbToMarkdown(p) + '\n'
   const dbp = isRowPage(p) ? dbPageOf(p.parent) : null // 행의 속성은 노션처럼 "이름: 값" 줄로
   // 파일 속성: 파일에 담긴 것은 zip 안의 파일로 꺼내 링크한다(이미지를 빼고 내보내면 이름만)
@@ -108,6 +142,10 @@ function exportPageMd(p, ctx) {
 // collection-content …)은 노션의 HTML 내보내기와 맞춰서, 다시 가져올 때 같은 변환기를 탄다.
 /** 선 아이콘의 색: 글자 색 이름 → 글자 색 변수(밝은 · 어두운 화면 모두 exportCss 의 변수를 따른다) */
 const exportIconCss = () => COLOR_NAMES.map((c) => '.xdoc svg.icon-svg[data-c=' + c + ']{color:var(--t-' + c + ')}').join('')
+/** 제목 아래 태그 줄. data-tag는 다시 가져올 때 읽는다(import.js importReadHtml) */
+const exportTagsHtml = (p) => (pageTags(p).length ? '<div class="page-tags">' + pageTags(p).map((t) => '<span class="tag" data-tag="' + escapeHtml(t) + '" data-c="' + tagColor(t) + '">' + escapeHtml(t) + '</span>').join('') + '</div>' : '')
+const exportTagCss = () => '.xdoc .page-tags{display:flex;flex-wrap:wrap;gap:4px;margin:-10px 0 20px}.xdoc .page-tags .tag{border-radius:3px;padding:0 6px;font-size:.85em;line-height:1.6;background:var(--soft)}'
+  + COLOR_NAMES.map((c) => '.xdoc .page-tags .tag[data-c=' + c + ']{background:var(--b-' + c + ')}').join('')
 function exportCss() {
   const vars = (k) => COLOR_NAMES.map((c) => `--t-${c}:${PALETTE.t[c][k]};--b-${c}:${PALETTE.b[c][k]}`).join(';')
   return `.xdoc{--fg:#37352f;--muted:#787774;--pgi:${PI_HEX[''][0]};--line:#e3e2de;--soft:#f7f6f3;--bg:#fff;--accent:#0b6bcb;${vars(0)};margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;-webkit-text-size-adjust:100%}
@@ -120,6 +158,7 @@ function exportCss() {
 .xdoc img.icon-img{width:1em;height:1em;object-fit:cover;border-radius:.15em;vertical-align:-.12em}
 .xdoc svg.icon-svg{width:1em;height:1em;vertical-align:-.12em;color:var(--pgi)}
 ${exportIconCss()}
+${exportTagCss()}
 .xdoc .page-cover-image{display:block;width:100%;height:220px;object-fit:cover;border-radius:6px;margin-bottom:18px;break-inside:avoid}
 .xdoc video,.xdoc audio{max-width:100%}
 .xdoc .page-title{font-size:38px;line-height:1.2;margin:0 0 20px;font-weight:700}
@@ -301,6 +340,7 @@ function exportPageHtml(p, ctx) {
     + exportCover(p, ctx)
     + (p.icon ? `<div class="page-header-icon"><span class="icon">${exportIcon(p.icon, '', ctx)}</span></div>` : '')
     + `<h1 class="page-title">${escapeHtml(p.title || tt('제목 없음'))}</h1>`
+    + exportTagsHtml(p)
     + (props.length ? `<table class="properties"><tbody>${props.map((q) => `<tr><th>${escapeHtml(q.name)}</th><td>${exportValHtml(p, q, ctx)}</td></tr>`).join('')}</tbody></table>` : '')
     + `</header><div class="page-body">${p.db ? exportDbHtml(p, ctx) : exportBlocksHtml(p.blocks, { ...ctx, page: p })}</div></article>`
 }
@@ -309,7 +349,7 @@ function exportHtmlDoc(title, body) {
 }
 /** 내보낼 파일 목록 [{ name: '폴더/파일', data: 문자열 | Uint8Array }] (Markdown · HTML) */
 function exportBuild(o) {
-  const cur = curPage(), set = exportSet(o.scope)
+  const cur = exportRoot(o), set = exportSet(o.scope, cur, o.linked)
   const csvOnly = new Set() // "이 페이지"만 낼 때: 이 페이지에 놓인 데이터베이스는 CSV만 곁들인다
   if (o.scope === 'page' && o.csv) for (const b of cur.blocks) { const d = b.type === 'database' ? dbPageOf(b.db) : null; if (d && !set.includes(d)) { set.push(d); csvOnly.add(d.id) } }
   const ids = new Set(set.map((p) => p.id))
@@ -360,7 +400,7 @@ function endPrint() {
 async function exportPdf(o) {
   endPrint()
   await pageIconsReady()
-  const set = exportSet(o.scope), ids = new Set(set.map((p) => p.id))
+  const root = exportRoot(o), set = exportSet(o.scope, root, o.linked), ids = new Set(set.map((p) => p.id))
   const ctx = { images: o.images, openAll: true, link: (id) => (ids.has(id) ? '#x-' + encodeURIComponent(id) : null) }
   printRoot = h('div', { class: 'xdoc print-root', 'data-transient': true, dataset: { title: document.title } })
   printRoot.innerHTML = `<style>${exportCss()}</style>` + set.map((p) => exportPageHtml(p, ctx)).join('')
@@ -368,7 +408,7 @@ async function exportPdf(o) {
   document.body.classList.add('x-printing')
   await Promise.all($$('img', printRoot).map((img) => img.decode().catch(() => {})))
   if (!printRoot) return
-  document.title = o.scope === 'all' ? S.doc.title : curPage().title || tt('제목 없음') // "PDF로 저장"의 기본 파일 이름
+  document.title = o.scope === 'all' ? S.doc.title : root.title || tt('제목 없음') // "PDF로 저장"의 기본 파일 이름
   window.addEventListener('afterprint', endPrint, { once: true })
   window.print()
 }
@@ -384,18 +424,45 @@ async function runExport(o) {
       toast(tt('{name} 파일로 내보냈습니다', { name: f.name.split('/').pop() }))
       return
     }
-    const name = fileSafe(o.scope === 'all' ? S.doc.title : curPage().title || tt('제목 없음')) + '.zip'
+    const name = fileSafe(o.scope === 'all' ? S.doc.title : exportRoot(o).title || tt('제목 없음')) + '.zip'
     saveText(name, await zipBuild(files), 'application/zip')
     toast(tt('파일 {n}개를 {name}으로 내보냈습니다', { n: files.length, name }))
   } catch (err) { toast(tt('내보내지 못했습니다: {error}', { error: err && err.message ? err.message : err }), 6000) }
 }
-function openExportDialog() {
-  const saved = lsGet(EXPORT_KEY, {}), cur = curPage()
+/** 내보내기 대화상자. pageId를 주면(사이드바 페이지 메뉴) 그 페이지를 기준으로 하고, 범위는 그 페이지 · 하위 페이지 포함만 고른다. */
+function openExportDialog(pageId) {
+  const one = typeof pageId === 'string' && pageById(pageId) ? pageId : null
+  const saved = lsGet(EXPORT_KEY, {}), cur = one ? pageById(one) : curPage()
   const pick = (list, val) => { const s = h('select', null, list.map(([v, l]) => h('option', { value: v }, l))); s.value = list.some(([v]) => v === val) ? val : list[0][0]; return s }
   const format = pick([['md', tt('Markdown 및 CSV')], ['html', tt('HTML (읽기 전용)')], ['pdf', tt('PDF (인쇄)')]], saved.format)
-  const scope = pick([['page', tt('이 페이지 — {title}', { title: cur.title || tt('제목 없음') })], ['subtree', tt('하위 페이지 포함 ({n}쪽)', { n: pageDescendants(cur.id).length + 1 })], ['all', tt('전체 작업 공간 ({n}쪽)', { n: S.doc.pages.length })]], saved.scope)
+  const scope = pick([['page', tt('이 페이지 — {title}', { title: cur.title || tt('제목 없음') })], ['subtree', tt('하위 페이지 포함 ({n}쪽)', { n: pageDescendants(cur.id).length + 1 })],
+    !one && ['all', tt('전체 작업 공간 ({n}쪽)', { n: S.doc.pages.length })]].filter(Boolean), saved.scope)
   const images = h('input', { type: 'checkbox' }), csv = h('input', { type: 'checkbox' })
   images.checked = saved.images !== false
+  // 링크된 페이지도 함께: 켜면 함께 나갈 페이지를 바로 아래에 보인다(범위를 바꾸면 다시 센다)
+  const linked = h('input', { type: 'checkbox' }), linkedHint = h('small', { class: 'x-hint' })
+  let wantLinked = !!saved.linked, linkedList = []
+  const linkedRow = h('label', { class: 'x-row x-linked-row' }, h('span', null, tt('링크된 페이지도 함께'), linkedHint), linked)
+  const linkedBox = h('div', { class: 'x-linked' })
+  const syncLinked = () => {
+    const all = scope.value === 'all'
+    linkedList = all ? [] : exportLinked(exportSet(scope.value, cur))
+    linkedRow.hidden = all
+    linked.disabled = !linkedList.length
+    linked.checked = wantLinked && !!linkedList.length
+    linkedHint.textContent = linkedList.length ? tt('+{n}쪽', { n: linkedList.length }) : tt('없음')
+    linkedBox.hidden = all || !linked.checked
+    if (linkedBox.hidden) { linkedBox.textContent = ''; return }
+    linkedBox.replaceChildren(
+      h('div', { class: 'x-linked-list' }, linkedList.map((p) => {
+        const path = ancestors(p).map((q) => q.title || tt('제목 없음')).join(' / ')
+        return h('div', { class: 'x-linked-item', dataset: { id: p.id } }, h('span', { class: 'ic' }, pageIcon(p)), h('span', { class: 'tt' }, p.title || tt('제목 없음')), path ? h('small', null, path) : null)
+      })),
+      h('p', { class: 'x-note' }, tt('본문의 멘션과 페이지 링크로 이어진 페이지를 한 단계까지 담습니다. 그 페이지에서 다시 링크한 페이지는 글자로 남습니다.')))
+  }
+  linked.addEventListener('change', () => { wantLinked = linked.checked; syncLinked() })
+  scope.addEventListener('change', syncLinked)
+  syncLinked()
   const csvOn = { md: saved.csvMd !== false, html: !!saved.csvHtml }
   const csvRow = h('label', { class: 'x-row' }, h('span', null, tt('데이터베이스는 CSV로')), csv)
   const note = h('p', { class: 'x-note' })
@@ -412,11 +479,13 @@ function openExportDialog() {
   const body = h('div', { class: 'x-form' },
     h('label', { class: 'x-row' }, h('span', null, tt('형식')), format),
     h('label', { class: 'x-row' }, h('span', null, tt('범위', null, 'scope')), scope),
+    linkedRow, linkedBox,
     h('label', { class: 'x-row' }, h('span', null, tt('이미지 포함')), images),
     csvRow, note)
   modal({ title: tt('내보내기'), body, actions: [{ label: tt('취소') }, { label: tt('내보내기'), primary: true, run: () => {
-    lsSet(EXPORT_KEY, { format: format.value, scope: scope.value, images: images.checked, csvMd: csvOn.md, csvHtml: csvOn.html })
-    return { format: format.value, scope: scope.value, images: images.checked, csv: !!csvOn[format.value] }
+    // 페이지 메뉴에서 고른 범위는 문서 메뉴의 "전체 작업 공간" 기억을 덮지 않는다
+    lsSet(EXPORT_KEY, { format: format.value, scope: one && saved.scope === 'all' ? 'all' : scope.value, images: images.checked, csvMd: csvOn.md, csvHtml: csvOn.html, linked: wantLinked })
+    return { format: format.value, scope: scope.value, images: images.checked, csv: !!csvOn[format.value], page: cur.id, linked: scope.value !== 'all' && linked.checked }
   } }] }).then((o) => { if (o) runExport(o) })
 }
 

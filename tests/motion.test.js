@@ -255,7 +255,7 @@ const widthAnims = (ev, sel) => ev((s) => Array.from(document.querySelectorAll(s
   ok((await tl()).every((b) => b.op === '0'), '머리: 단추 줄은 평소 숨김')
   await page.hover('.page-title'); await sleep(30)
   const hv = await tl()
-  ok(hv.length === 4 && hv[0].delay === '0s' && hv[1].delay === '0.035s' && hv[3].delay === '0.105s', '머리: 올리면 왼쪽부터 차례로', hv)
+  ok(hv.length === 5 && hv[0].delay === '0s' && hv[1].delay === '0.035s' && hv[3].delay === '0.105s' && hv[4].delay === '0.105s', '머리: 올리면 왼쪽부터 차례로', hv) // 아이콘 · 커버 · 태그 · 댓글 · 백링크
   await sleep(400)
   await page.click('.page-tools button:has-text("커버 추가")'); await sleep(20)
   const cv = await ev(() => ({ cover: document.querySelector('.page-cover').getAnimations().map((a) => Object.keys(a.effect.getKeyframes()[0]).join()),

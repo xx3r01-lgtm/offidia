@@ -10,6 +10,9 @@
 //   로컬 파일은 큰 데이터를 SAVE_PROG.chunk씩 나눠 쓰며 센다(writeChunked). 작은 것은 한 번에 쓴다(금방 끝난다).
 // · 남은 시간 = 남은 바이트 ÷ 최근 SAVE_PROG.window 동안의 속도. SAVE_PROG.measure만큼 잰 뒤부터 보이고, 글은 SAVE_PROG.text마다만 바꾼다.
 // · 진행을 모르는 저장(작은 로컬 쓰기, 다른 출처의 WebDAV 주소 — 넘겨주기를 막으려고 fetch로 보낸다)은 "저장 중…"만 보인다.
+// · 내려받기(클라우드 · 서버의 최신 내용)도 같은 추적기로 잰다: 응답 본문을 조각으로 읽으며 센다(readBody). 전체는 미리 본 파일 크기다.
+//   보이는 곳은 그때 하는 일을 따른다(loadShow): 다시 잇는 중이면 위쪽 띠(cloudBusyBar), 이어진 뒤 바뀐 내용을 받으면 상태 표시
+//   "불러오는 중… 20% · 약 8초 남음", 목록에서 파일을 골라 처음 잇는 중이면 알림.
 // show: 이보다 오래 걸리면 진행을 보인다 · tick: 다시 그릴지 보는 간격 · window: 속도를 재는 구간 · measure: 남은 시간을 내기 전에 잴 시간
 // text: 남은 시간 · 속도를 다시 내는 간격 · chunk: 로컬 파일에 나눠 쓰는 크기
 const SAVE_PROG = { show: 600, tick: 200, window: 5000, measure: 1000, text: 1000, chunk: 16 << 20 }
@@ -63,6 +66,8 @@ function saveTracker(draw, now = () => performance.now()) {
       if (t.sent >= t.total) return tt('저장 마무리 중…')
       return tt('저장 중…') + ' ' + t.brief()
     },
+    /** 내려받기의 상태 표시 글: '불러오는 중… 20% · 약 8초 남음' */
+    loadText() { const b = t.brief(); return tt('불러오는 중…') + (b ? ' ' + b : '') },
     frac() { return t.phase === 'send' && t.total ? Math.min(1, t.sent / t.total) : -1 },
     detail() {
       if (t.phase !== 'send' || !t.total) return ''
@@ -90,6 +95,55 @@ function saveDur(ms) {
     return x ? tt('{m}분 {s}초', { m, s: x }) : tt('{n}분', { n: m })
   }
   return notionDur(ms)
+}
+
+/**
+ * 클라우드 · 서버 파일(hd)에서 최신 내용을 내려받는 진행. size: 파일 정보에서 본 크기. 돌려주는 값은 추적기(progress · stop).
+ * 보이는 곳: 다시 잇는 중이면 위쪽 띠(hd.onStep — cloud-core.js의 cloudBusyBar), hd가 이어진 곳이면 상태 표시(F.load),
+ * 그 밖(목록에서 파일을 골라 처음 잇는 중)이면 알림. 끝나면 상태 표시를 되돌리고, 띄운 알림은 걷는다.
+ */
+function loadTracker(hd, size) {
+  let toasted = ''
+  const t = saveTracker(() => {
+    if (hd.onStep) hd.onStep('read', size, t)
+    else if (F.handle === hd) { F.load = t; renderStatus() }
+    else {
+      toasted = tt('{target}에서 내려받는 중…', { target: handleLabel(hd) })
+      const b = t.brief()
+      toastUpdate(b ? toasted + ' ' + b : toasted, 10000)
+    }
+  })
+  const stop = t.stop
+  t.stop = () => {
+    stop()
+    if (F.load === t) { F.load = null; renderStatus() }
+    if (toasted && toastEl && !toastEl.hidden && toastEl.textContent.startsWith(toasted)) hideToast()
+  }
+  return t
+}
+/**
+ * 성공한 fetch 응답의 본문을 조각으로 읽으며 받은 바이트를 progress(loaded, total)로 알린다(내려받기 진행).
+ * total: 미리 아는 크기(파일 정보). 없으면 Content-Length. 받은 것이 그보다 커지면(압축된 응답의 길이였다) 모름(0)으로 알린다.
+ * alive: 조각을 받을 때마다 부른다(시간 제한을 마지막 진행부터 재게). 모인 조각은 SAVE_PROG.chunk마다 Blob으로 넘겨 탭의 메모리에 쌓지 않는다.
+ * as가 'blob'이면 Blob, 아니면 글(UTF-8).
+ */
+async function readBody(r, { as, total, progress, alive }) {
+  if (!r.body || typeof r.body.getReader !== 'function') return as === 'blob' ? r.blob() : r.text()
+  total = total > 0 ? total : +r.headers.get('content-length') || 0
+  const reader = r.body.getReader(), parts = []
+  let buf = [], held = 0, got = 0
+  progress(0, total)
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (alive) alive()
+    buf.push(value); held += value.length; got += value.length
+    if (held >= SAVE_PROG.chunk) { parts.push(new Blob(buf)); buf = []; held = 0 }
+    progress(got, got <= total ? total : 0)
+  }
+  if (buf.length) parts.push(new Blob(buf))
+  const blob = new Blob(parts, { type: r.headers.get('content-type') || '' })
+  return as === 'blob' ? blob : blob.text()
 }
 
 /** 로컬 파일 쓰기(createWritable). 큰 데이터는 SAVE_PROG.chunk씩 나눠 쓰며 쓴 만큼을 onProgress(sent, total)로 알린다. 작은 것은 한 번에 */

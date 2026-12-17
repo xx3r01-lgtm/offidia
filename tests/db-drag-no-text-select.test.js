@@ -6,7 +6,8 @@ const H = require('./lib/harness'), { ok, eq } = H
   const T = await H.open({ kind: 'full', hash: '#p/p-dm-tasks', edit: true })
   const { page } = T
   await page.waitForSelector('.db-table .db-tr[data-row] .db-td.title')
-  const selText = () => page.evaluate(() => getSelection().toString())
+  // 칸을 끌면 칸 범위 선택이 되고(db-cellsel.js) 키를 받는 숨은 sink(textarea)의 ' '가 골라진다. 그것은 글자 선택이 아니다.
+  const selText = () => page.evaluate(() => (document.activeElement?.classList.contains('sel-sink') ? '' : getSelection().toString()))
   const clearSel = () => page.evaluate(() => getSelection().removeAllRanges())
   // 첫 행 제목 글자 위에서 눌러 셋째 행 제목까지 끈다
   // (제목 칸 앞에는 하위 항목 단추가, 글 앞에는 아이콘 그림이 있을 수 있어 제목 글 .tv 의 가운데쯤을 누른다)
@@ -29,7 +30,9 @@ const H = require('./lib/harness'), { ok, eq } = H
   eq('table (edit): dragging across title cells selects no text', await selText(), '')
   eq('table (edit): no cell editor opens after a drag across rows', await page.locator('.db-cell-input').count(), 0)
 
-  // 칸을 누르면 입력칸이 열리고, 그 안에서는 글자를 고를 수 있다
+  ok(await page.locator('.db-td.csel').count() > 0, 'table (edit): dragging across title cells selects a cell range instead')
+  // 칸을 누르면 입력칸이 열리고, 그 안에서는 글자를 고를 수 있다(고른 칸 범위 안을 누르면 일괄 편집이라 먼저 Esc로 푼다)
+  await page.keyboard.press('Escape')
   await page.locator(tableTitle + ' .tv').first().click()
   const input = page.locator('.db-cell-input')
   await input.waitFor()

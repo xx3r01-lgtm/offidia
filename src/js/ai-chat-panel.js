@@ -2,15 +2,16 @@
 // · 오른쪽 아래 둥근 단추(또는 Ctrl+J)로 연다. 떠 있는 창(오른쪽 아래) ↔ 오른쪽 고정 창(본문이 좁아진다, 끌어서 너비 조절).
 // · 머리: 대화 제목(누르면 최근 대화 · 새 채팅 · 삭제) · 새 채팅 · 고정/띄우기 · 닫기.
 // · 빈 대화: 인사와 제안(요약 · 질문 · 번역 · 할 일 찾기 · 인사이트). 키가 없으면 프로바이더 설정으로 안내한다.
-// · 입력: 맥락 칩(지금 페이지 · @로 더한 페이지, ×로 뺀다) · 여러 줄 입력(Enter 보내기, Shift+Enter 줄바꿈, @ 페이지 추가)
-//   · 모델 단추(키가 있는 프로바이더 사이 바꾸기, 설정 열기) · 편집 권한 단추(편집 전 묻기 · 자동 허용 · 읽기만) · 보내기/중지.
+// · 입력: 첨부 이미지(클립 단추 · 붙여넣기 · 끌어 놓기 — ai-images.js) · 맥락 칩(지금 페이지 · @로 더한 페이지, ×로 뺀다)
+//   · 여러 줄 입력(Enter 보내기, Shift+Enter 줄바꿈, @ 페이지 추가)
+//   · 모델 단추(키가 있는 프로바이더 사이 바꾸기, 설정 열기) · 편집 권한 단추(편집 전 묻기 · 자동 허용 · 읽기만) · 이미지 첨부 · 보내기/중지.
 // · 에이전트 루프(aiRun): 모델이 도구를 부르면 실행하고(ai-agent.js) 결과를 돌려주며, 도구 없이 답할 때까지 되풀이한다.
 //   질문 하나의 답(여러 단계)은 한 덩어리(.ai-a)로 그리고, 도구 호출은 그 안에 단계 줄(.ai-step)로 보인다.
 // · 편집 권한: 쓰기 도구는 승인 카드(.ai-ask)로 묻는다 — 허용 · 이 대화에서 모두 허용 · 거부(Esc).
 //   묻는 동안 입력칸에 적어 보내면 거부하고 그 말을 모델에 전한다(모델은 그 말대로 이어 간다). 거부만 하면 거기서 멈춘다.
 // · 응답: 받는 대로 그린다. 복사 · 다시 생성 · 페이지에 추가(편집 모드, 마지막으로 글을 고치던 블록 뒤 또는 페이지 끝).
 // 창을 닫아도 받던 응답 · 작업은 이어 간다(허용을 기다리면 알림). 창 모양(띄움/고정, 너비)만 이 브라우저에 기억한다.
-const AC = { fab: null, el: null, open: false, mode: 'float', w: 400, chat: null, cur: true, extra: [], busy: null, lastBlock: null, live: null, frame: 0, pinned: true, perm: 'ask', p: {} }
+const AC = { fab: null, el: null, open: false, mode: 'float', w: 400, chat: null, cur: true, extra: [], imgs: [], busy: null, lastBlock: null, live: null, frame: 0, pinned: true, perm: 'ask', p: {} }
 const AI_NOTOOLS_NOTE = tt('이 모델은 도구 호출을 지원하지 않아 페이지를 직접 읽거나 바꿀 수 없습니다. 작업을 맡기려면 도구를 지원하는 모델로 바꾸세요.')
 /** 지금 모델이 도구를 못 쓰는 줄 알면(못 씀 · 채팅 불가) 그 판정. 모르거나 쓰면 '' */
 const aiNoToolsNow = (p) => { const t = p ? aiToolSupport(p.id, aiModelOf(p)).tools : ''; return t === 'no' || t === 'nochat' ? t : '' }
@@ -42,7 +43,7 @@ const aiSaveUi = () => lsSet(AI_UI_KEY, { mode: AC.mode, w: Math.round(AC.w) })
 function aiChatToggle() { if (AC.open) aiChatClose(); else aiChatOpen() }
 function aiChatOpen() {
   if (!AC.fab) aiChatInit()
-  if (!AC.el) aiBuildPanel()
+  if (!AC.el) { aiBuildPanel(); aiImgGcSoon(5000) } // 처음 열 때 한 번: 지운 대화의 첨부 그림을 치운다
   if (!AC.open) { AC.open = true; aiMount() }
   aiRender()
   AC.p.input.focus()
@@ -96,13 +97,16 @@ function aiBuildPanel() {
   P.model = h('button', { type: 'button', class: 'ai-model-btn', title: tt('프로바이더 · 모델'), onclick: (e) => aiModelMenu(e.currentTarget) })
   P.perm = h('button', { type: 'button', class: 'ai-perm-btn', onclick: (e) => aiPermMenu(e.currentTarget) })
   P.send = h('button', { type: 'button', class: 'ai-send', onclick: () => (AC.busy && !aiFeedbackReady() ? aiStop() : aiSend(P.input.value)) })
+  P.atts = h('div', { class: 'ai-atts', hidden: true })
+  P.attach = h('button', { type: 'button', class: 'ai-ib ai-attach', onclick: () => pickImages(aiAttachFiles) }, svgIcon('paperclip'))
   const rz = h('div', { class: 'ai-rz', title: tt('끌어서 너비 조절'), onpointerdown: aiResizeStart })
   AC.el = h('section', { class: 'ai-panel', role: 'dialog', 'aria-label': tt('AI 채팅') }, rz,
     h('header', { class: 'ai-top' }, P.title, h('span', { class: 'ai-grow' }),
       btn(svgIcon('square-pen'), tt('새 채팅'), () => aiStartChat()), P.dock, btn(svgIcon('x'), tt('닫기 (Esc)'), aiChatClose)),
     P.list,
     h('div', { class: 'ai-compose', onmousedown: (e) => { if (e.target === e.currentTarget) { e.preventDefault(); P.input.focus() } } },
-      P.chips, P.input, h('div', { class: 'ai-cbar' }, P.model, P.perm, h('span', { class: 'ai-grow' }), P.send)))
+      P.atts, P.chips, P.input, h('div', { class: 'ai-cbar' }, P.model, P.perm, h('span', { class: 'ai-grow' }), P.attach, P.send)))
+  aiWireAttach()
   P.input.addEventListener('input', (e) => {
     aiAutosize()
     aiPaintSend()
@@ -156,7 +160,7 @@ function aiRender() {
   AC.live = null
   if (!chat || !chat.messages.length) P.list.replaceChildren(aiHelloEl())
   else P.list.replaceChildren(...aiTurnEls(chat))
-  aiPaintChips(); aiPaintModel(); aiPaintPerm(); aiPaintSend(); aiPaintInsert()
+  aiPaintAtts(); aiPaintChips(); aiPaintModel(); aiPaintPerm(); aiPaintSend(); aiPaintInsert()
   P.list.scrollTop = P.list.scrollHeight
   AC.pinned = true
   if (had && AC.open && !AC.el.contains(document.activeElement)) {
@@ -219,7 +223,9 @@ const aiMostlyKorean = (t) => { const ko = (t.match(/[가-힯]/g) || []).length,
 const aiMostlyIn = (t, re) => { const n = (t.match(re) || []).length, other = (t.match(/[a-z가-힯]/gi) || []).length; return n > 0 && n * 2 >= other }
 function aiUserEl(m) {
   const ctx = Array.isArray(m.ctx) && m.ctx.length ? h('div', { class: 'ai-uctx' }, m.ctx.map((c) => h('span', null, svgIcon('file-text'), c.title || tt('제목 없음')))) : null
-  return h('div', { class: 'ai-u' }, h('div', { class: 'ai-bubble' }, m.content), ctx)
+  const imgs = aiCleanImgs(m.images)
+  return h('div', { class: 'ai-u' }, imgs.length ? h('div', { class: 'ai-uimgs' }, imgs.map((im) => aiImgThumb(im))) : null,
+    m.content || !imgs.length ? h('div', { class: 'ai-bubble' }, m.content) : null, ctx)
 }
 /** 질문 하나에 대한 답: 단계(assistant 메시지)마다 글 · 도구 단계 줄, 끝에 동작 단추 */
 function aiTurnEl(items, results, last) {
@@ -317,12 +323,12 @@ function aiPaintChips() {
 function aiPaintModel() {
   const p = aiProvider(), s = p && aiToolSupport(p.id, aiModelOf(p)), bad = aiNoToolsNow(p)
   // 그대로면 다시 그리지 않는다: 창에 초점이 들어올 때(focusin)도 부르는데, 누르는 중인 글자를 갈아 끼우면 click이 오지 않는다
-  const sig = p ? `${p.id}|${aiModelOf(p)}|${s.tools}|${s.from}` : ''
+  const sig = p ? `${p.id}|${aiModelOf(p)}|${s.tools}|${s.from}|${aiVisionSupport(p.id, aiModelOf(p))}` : ''
   if (AC.p.model.dataset.sig === sig && AC.p.model.firstChild) return
   AC.p.model.dataset.sig = sig
   AC.p.model.replaceChildren(svgIcon(bad ? 'ban' : 'sparkles'), h('span', null, p ? `${p.name} · ${aiModelOf(p)}` : tt('프로바이더 설정 필요')), svgIcon('chevron-down'))
   AC.p.model.classList.toggle('no-tools', !!bad)
-  AC.p.model.title = tt('프로바이더 · 모델') + (s ? ' · ' + AI_TOOLS_UI[s.tools].text : '')
+  AC.p.model.title = tt('프로바이더 · 모델') + (s ? ' · ' + AI_TOOLS_UI[s.tools].text : '') + (p && aiVisionSupport(p.id, aiModelOf(p)) === 'no' ? ' · ' + tt('이미지 못 읽음') : '')
 }
 /** 허용을 묻는 중에 입력칸에 글이 있으면: 보내기 = 거부하고 그 말을 전하기 */
 const aiFeedbackReady = () => !!(AC.busy && AC.busy.wait && AC.p.input && AC.p.input.value.trim())
@@ -334,7 +340,7 @@ function aiPaintSend() {
   P.send.title = fb ? tt('거부하고 이렇게 하라고 알려 주기 (Enter)') : stop ? tt('응답 멈추기') : tt('보내기 (Enter)')
   P.send.setAttribute('aria-label', P.send.title)
   P.send.classList.toggle('stop', stop)
-  P.send.disabled = !AC.busy && !P.input.value.trim()
+  P.send.disabled = !AC.busy && !P.input.value.trim() && !AC.imgs.length
   P.input.placeholder = AC.busy && AC.busy.wait ? tt('거부하고 다르게 하라고 알려 주세요…') : AI_PLACEHOLDER
 }
 const aiPerm = () => (AC.chat && AI_PERMS.includes(AC.chat.perm) ? AC.chat.perm : AC.perm)
@@ -362,26 +368,29 @@ function aiContextPages() {
 function aiStartChat() {
   aiStop()
   AC.chat = null
-  AC.cur = true; AC.extra = []; AC.perm = 'ask'
+  AC.cur = true; AC.extra = []; AC.imgs = []; AC.perm = 'ask'
   AC.p.input.value = ''; aiAutosize()
   aiRender()
   AC.p.input.focus()
 }
 function aiSend(text) {
   text = str(text).trim()
-  if (!text) return
-  if (AC.busy) { // 허용을 묻는 중: 거부하고 그 말을 모델에 전한다
-    if (AC.busy.wait) { AC.p.input.value = ''; aiAutosize(); aiAnswer({ kind: 'deny', feedback: text }) }
+  if (AC.busy) { // 허용을 묻는 중: 거부하고 그 말을 모델에 전한다(첨부 그림은 입력칸에 남는다)
+    if (AC.busy.wait && text) { AC.p.input.value = ''; aiAutosize(); aiAnswer({ kind: 'deny', feedback: text }) }
     return
   }
+  if (!text && !AC.imgs.length) return
   const p = aiProvider()
   if (!p) { aiRender(); toast(tt('먼저 AI 프로바이더를 설정하세요')); aiOpenSettings(); return }
   if (!aiModelOf(p)) { toast(tt('AI 프로바이더 설정에서 모델을 고르세요')); aiOpenSettings(); return } // 로컬 서버에 모델이 없다
   if (!AC.chat) AC.chat = aiNewChat(AC.perm)
-  const pages = aiContextPages()
-  AC.chat.messages.push({ role: 'user', content: text, at: nowIso(), ...(pages.length ? { ctx: pages.map((q) => ({ id: q.id, title: q.title || tt('제목 없음') })) } : null) })
-  if (!AC.chat.title) AC.chat.title = text.replace(/\s+/g, ' ').slice(0, 60)
+  const pages = aiContextPages(), imgs = AC.imgs
+  AC.chat.messages.push({ role: 'user', content: text, at: nowIso(), ...(pages.length ? { ctx: pages.map((q) => ({ id: q.id, title: q.title || tt('제목 없음') })) } : null),
+    ...(imgs.length ? { images: imgs.map(({ key, w, h, name }) => ({ key, w, h, ...(name ? { name } : null) })) } : null) })
+  if (!AC.chat.title) AC.chat.title = (text || tt('이미지 {n}장', { n: imgs.length })).replace(/\s+/g, ' ').slice(0, 60)
   AC.p.input.value = ''; aiAutosize()
+  AC.imgs = []
+  if (imgs.length) { void aiImgPut(imgs); aiSaveChat(AC.chat) } // 그림을 가리키는 기록을 먼저 남긴다(다른 탭의 치우기가 지우지 않게)
   void aiRun(p, pages)
 }
 /** 에이전트 루프: 묻고 → 도구를 부르면 실행해 결과를 붙이고 → 다시 묻는다. 도구 없이 답하거나, 실패 · 멈춤 · 거부이거나,
@@ -393,15 +402,17 @@ async function aiRun(p, pages) {
   try {
     for (let step = 1; ; step++) {
       const perm = AI_PERMS.includes(chat.perm) ? chat.perm : 'ask'
-      const tools = aiNoToolsNow(p) ? null : aiToolSpecs(perm) // 도구를 못 쓰는 줄 아는 모델에는 보내지 않는다
-      const history = aiApiMessages(chat.messages, { reasoning: p.id })
+      const vision = aiVisionSupport(p.id, model) !== 'no'
+      const tools = aiNoToolsNow(p) ? null : aiToolSpecs(perm, { images: vision }) // 도구를 못 쓰는 줄 아는 모델에는 보내지 않는다
       const msg = { role: 'assistant', content: '', at: nowIso(), model: `${p.name} · ${model}` }
       chat.messages.push(msg)
       busy.msg = msg; busy.phase = 'stream'
       if (AC.chat === chat) aiRender()
+      if (step === 1) await aiImgLoadChat(chat) // 지난 질문에 붙인 그림(이 브라우저의 IndexedDB). 기다리는 동안에도 질문과 응답 자리는 보인다
+      const history = aiApiMessages(chat.messages.slice(0, -1), { reasoning: p.id })
       let r
       try {
-        r = await aiChatStream(p, model, [{ role: 'system', content: aiSystemPrompt(pages, tools ? perm : null) }, ...history],
+        r = await aiChatStream(p, model, [{ role: 'system', content: aiSystemPrompt(pages, tools ? perm : null, { vision: !!tools && vision }) }, ...history],
           { signal: ctl ? ctl.signal : undefined, tools, onDelta: (t) => { msg.content += t; if (AC.chat === chat) aiPaintLive() } })
       } catch (e) {
         if (ctl && ctl.signal.aborted) msg.stopped = true
@@ -412,7 +423,10 @@ async function aiRun(p, pages) {
       if (r.noTools) aiLearnTools(p.id, model, 'no')
       else if (r.toolsOk && aiToolSupport(p.id, model).from !== 'tried') aiLearnTools(p.id, model, 'yes')
       if ((r.noTools || !tools) && !chat.messages.some((m) => m.note === AI_NOTOOLS_NOTE)) msg.note = AI_NOTOOLS_NOTE
-      if (r.noTools && AC.chat === chat) aiPaintModel()
+      if (r.noImages && aiVisionSupport(p.id, model) !== 'no') aiLearnVision(p.id, model, 'no')
+      else if (r.imagesOk && aiVisionSupport(p.id, model) !== 'yes') aiLearnVision(p.id, model, 'yes')
+      if (r.noImages && !chat.messages.some((m) => m.note === AI_NOIMG_NOTE)) msg.note = msg.note ? msg.note + ' ' + AI_NOIMG_NOTE : AI_NOIMG_NOTE
+      if ((r.noTools || r.noImages) && AC.chat === chat) { aiPaintModel(); aiPaintAtts() }
       if (!r.toolCalls.length) { if (!msg.content.trim()) msg.error = tt('빈 응답을 받았습니다'); break }
       msg.tool_calls = r.toolCalls
       if (r.reasoning) msg.reasoning_details = r.reasoning // 이 질문이 끝날 때까지만 둔다(다음 단계 요청에 돌려준다)
@@ -426,7 +440,7 @@ async function aiRun(p, pages) {
     }
   } finally {
     if (AC.busy === busy) AC.busy = null
-    for (const m of chat.messages) { delete m.reasoning_details; delete m.resp_items } // 다음 질문부터는 필요 없고, 크기만 차지한다
+    for (const m of chat.messages) { delete m.reasoning_details; delete m.resp_items; AI_TOOL_IMGS.delete(m) } // 다음 질문부터는 필요 없고, 크기만 차지한다
     chat.updated = nowIso()
     aiSaveChat(chat)
     if (AC.chat === chat) aiRender(); else aiPaintSend()
@@ -448,6 +462,7 @@ async function aiRunTools(chat, msg, ctl) {
     }
     const out = await aiExecTool(call, { chat, perm: AI_PERMS.includes(chat.perm) ? chat.perm : 'ask', ask: (a) => aiAsk(chat, res, a, ctl), signal: ctl && ctl.signal })
     delete res.ask
+    if (out.images) AI_TOOL_IMGS.set(res, out.images) // 다음 단계 요청에 싣는다(기록에는 남기지 않는다)
     Object.assign(res, { status: out.status, content: aiResultText(out.result), summary: out.summary,
       ...(out.detail ? { detail: out.detail } : null), ...(out.page ? { page: out.page } : null), ...(out.feedback ? { feedback: out.feedback } : null) })
     if (out.status === 'denied') { skip = 'denied'; if (!out.feedback) go = false }
@@ -534,9 +549,9 @@ function aiModelMenu(anchor) {
   for (const id of AI_IDS) {
     const p = aiProvider(id)
     if (!p) continue
-    const t = aiToolSupport(id, aiModelOf(p)).tools
-    items.push({ label: `${p.name} · ${aiModelOf(p)}`, hint: (p.model ? tt('설정한 모델') : tt('기본 모델')) + ' · ' + AI_TOOLS_UI[t].short, icon: t === 'no' || t === 'nochat' ? 'ban' : 'sparkles', checked: cur && cur.id === id,
-      action: () => { aiSaveSettings({ ...s, active: id }); aiPaintModel(); if (!AC.chat || !AC.chat.messages.length) aiRender() } })
+    const t = aiToolSupport(id, aiModelOf(p)).tools, noImg = aiVisionSupport(id, aiModelOf(p)) === 'no'
+    items.push({ label: `${p.name} · ${aiModelOf(p)}`, hint: (p.model ? tt('설정한 모델') : tt('기본 모델')) + ' · ' + AI_TOOLS_UI[t].short + (noImg ? ' · ' + tt('이미지 못 읽음') : ''), icon: t === 'no' || t === 'nochat' ? 'ban' : 'sparkles', checked: cur && cur.id === id,
+      action: () => { aiSaveSettings({ ...s, active: id }); aiPaintModel(); aiPaintAtts(); if (!AC.chat || !AC.chat.messages.length) aiRender() } })
   }
   if (items.length === 1) items.push({ label: tt('설정한 프로바이더가 없습니다'), off: true })
   items.push({ section: tt('설정') }, { label: tt('모델 · 키 설정…'), icon: 'key-round', action: aiOpenSettings })

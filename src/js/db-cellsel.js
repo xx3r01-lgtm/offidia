@@ -44,6 +44,7 @@ function cselSet(key, anchor, focus, { sinkFocus = true } = {}) {
     else { DBSEL.ids.clear(); DBSEL.anchor = null; for (const el of document.querySelectorAll('.db')) { const b = el.querySelector(':scope > .db-body'); if (b) paintRowSel(b, el.dataset.db) } }
   }
   if (BS.ids.length) clearBlockSel()
+  tselClear() // 단순 표의 고른 칸
   Object.assign(CSEL, { db: key.db, lk: key.lk, inPage: key.inPage, anchor, focus })
   paintCellSel()
   if (sinkFocus && cselOn()) focusSink() // 키·복사·붙여넣기를 받는 곳(블록 선택과 같은 sink)

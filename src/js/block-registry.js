@@ -114,6 +114,7 @@ function normalizeDoc(raw) {
     if ('props' in p) { if (isObj(p.props)) page.props = { ...p.props }; else delete page.props }
     if ('comments' in p) { const cm = normalizeComments(p.comments); if (cm) page.comments = cm; else delete page.comments }
     normalizePageLook(page)
+    normalizePageTags(page)
     return page
   })
   const byId = new Map(doc.pages.map((p) => [p.id, p]))

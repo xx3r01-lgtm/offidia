@@ -44,6 +44,9 @@ function renderPageBody() {
   mediaStash(ui.page)
   ui.page.textContent = ''
   ui.page.classList.toggle('db-page', !!p.db)
+  const owner = isRowPage(p) ? dbPageOf(p.parent) : null
+  ui.page.classList.toggle('with-panel', !!owner && rowPanelOn(owner)) // 행 페이지: 속성 그룹을 오른쪽 세부 정보 패널로
+  if (owner && rowPanelOn(owner)) rowPanelFit(ui.page)
   if (pageHeadExtras(p)) return
   if (CM.compose && CM.compose !== p.id) CM.compose = null
   // 머리: 아이콘 · 단추 줄 · 제목 · 수정 시각 · 백링크. 단추 줄은 이 안에 마우스가 있을 때만 보인다.
@@ -58,7 +61,10 @@ function renderPageBody() {
   title.textContent = p.title
   if (edit) title.contentEditable = 'plaintext-only'
   head.append(title)
-  if (p.updated && !p.db) { const ed = pageEditor(p); head.append(h('div', { class: 'page-meta', dataset: { mo: 'meta' } }, tt('마지막 수정 {time}', { time: new Date(p.updated).toLocaleString(UI_LOCALE) }), ed ? [' · ', personChip(ed, 'sm')] : null)) }
+  const tags = renderPageTags(p, edit) // 제목 아래 태그 줄(page-tags.js)
+  if (tags) head.append(tags)
+  if (owner) rowPageHead(head, p, owner, edit) // 제목 아래 고정 속성
+  if (p.updated && !p.db) { const ed = pageEditor(p); head.append(h('div', { class: 'page-meta', dataset: { mo: 'meta' } }, tt('마지막 수정 {time}', { time: new Date(p.updated).toLocaleString(UI_DATE_LOCALE) }), ed ? [' · ', personChip(ed, 'sm')] : null)) }
   const backlinks = renderBacklinks(p)
   if (backlinks) head.append(backlinks)
   const discussion = cmRenderPageDiscussion(p, edit)
@@ -71,21 +77,22 @@ function renderPageBody() {
     hideGutter()
     return
   }
-  const owner = isRowPage(p) ? dbPageOf(p.parent) : null
   if (owner && p.tpl) ui.page.append(templateBanner(p, owner))
-  if (owner) ui.page.append(renderRowProps(p, owner, edit))
+  const rowProps = owner && renderRowProps(p, owner, edit) // 세부 정보 패널을 숨겼으면 없다
+  if (rowProps) ui.page.append(rowProps)
   ui.page.append(ui.blocks)
   renderBlocks()
   if (owner) appendTemplateHint(p, owner, edit)
   renderTplHint(p, edit)
 }
-/** 제목 위 단추 줄: 아이콘 추가 · 커버 추가 · 댓글 추가 · 백링크. 머리에 마우스를 올렸을 때만 보인다(CSS).
+/** 제목 위 단추 줄: 아이콘 추가 · 커버 추가 · 태그 추가 · 댓글 추가 · 백링크. 머리에 마우스를 올렸을 때만 보인다(CSS).
  *  편집 모드에서는 비어 있어도 자리를 지킨다(단추가 생기고 없어져도 제목이 움직이지 않게). 아이콘이 있으면 아이콘을 눌러 피커의 '제거'로 지운다. */
 function pageTools(p, edit, pickIcon) {
   const btn = (key, icon, label, onclick) => h('button', { type: 'button', dataset: { mo: 'tool:' + key }, onclick }, withIcon(icon, label))
   const kids = [
     edit && !p.icon && btn('icon', 'smile-plus', tt('아이콘 추가'), (e) => pickIcon(e.currentTarget)),
     edit && !p.cover && btn('cover', 'image', tt('커버 추가'), () => commit(() => { p.cover = randomCover() })),
+    edit && !pageTags(p).length && btn('tags', 'tag', tt('태그 추가'), () => openTagRow(p)),
     edit && cmPageComposeOn(p) && btn('comment', 'message-square', tt('댓글 추가'), () => cmOpenPageCompose(p.id)),
     blToolButton(p),
   ].filter(Boolean)

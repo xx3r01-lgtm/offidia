@@ -43,9 +43,8 @@ function aiPropInfo(p, dbp) {
   }
   if (p.type === 'unique_id' && p.prefix) o.prefix = p.prefix
   if (p.type === 'button' && dbp) {
-    const a = normAction(p.action), name = (id) => (propById(dbp, id) || {}).name || id
     o.button_label = p.label || ''
-    o.button_action = { kind: a.kind, ...(a.kind === 'url' ? { url: a.url } : null), ...(a.kind === 'set' ? { sets: a.sets.map((x) => { const t = propById(dbp, x.prop); return { property: name(x.prop), value: t && OPTION_TYPES.has(t.type) ? (optOf(t, x.value) || {}).name || x.value : x.value } }) } : null) }
+    o.button_action = aiButtonInfo(dbp, p)
   }
   if (READONLY_TYPES.has(p.type) || p.type === 'button') o.read_only = true
   return o
@@ -337,7 +336,12 @@ const AI_PROP_PARAMS = {
   rollup_calc: { type: 'string', enum: Object.keys(ROLLUP_CALCS) },
   prefix: { type: 'string', description: 'For unique_id: text before the number, e.g. "TASK".' },
   button_label: { type: 'string', description: 'For button: the text on the button.' },
-  button_action: { type: 'object', description: 'For button: {"kind": "set", "sets": [{"property": "Status", "value": "Done"}]} (values: option names; checkbox true|false|toggle; date today|now|clear|YYYY-MM-DD; number N, +N, -N), {"kind": "open"} (opens the row), or {"kind": "url", "url": "https://…/{{Property}}"}.' },
+  button_action: { type: 'object', description: 'For button. Simple: {"kind": "set", "sets": [{"property": "Status", "value": "Done"}]} (changes the clicked row), {"kind": "open"} (opens the row) or {"kind": "url", "url": "https://…/{{Property}}"}. '
+    + 'Several steps, run in order: {"steps": [step…]}. Steps: {"type": "edit", "target"?, "sets"} changes pages; {"type": "add", "database_id", "sets"} adds a page to a database; '
+    + '{"type": "open", "target", "page_id"?, "url"?, "open_as"?: "side"|"center"|"full"}; {"type": "confirm", "message", "ok_text"?, "cancel_text"?} asks the user first (cancel stops the rest); {"type": "icon", "target"?, "icon"} sets the page icon (emoji, "" clears). '
+    + 'target: "this" (the clicked row, default), "created" + "step": N (the page added by step N, 1-based), "related" + "relation": a relation property of this database, "database" + "database_id" + "where"?: [{"property", "op", "value"}] + "match"?: "all"|"any" (pages of a database; ops as in filters); open also takes "page" + "page_id" and "url" + "url". '
+    + 'sets items: {"property", "value"?, "mode"?: "add"|"remove"|"toggle" (multi-select, person, relation), "source"?: "today"|"now"|"clear"|"this_page" (relation to the clicked row)|"created" + "step"|"copy" + "from_property" (a property of the clicked row)|"formula" + "formula" (computed on the clicked row)}. '
+    + 'value: option names (array for multi-select), people names, related page titles or ids, checkbox true|false|toggle, date YYYY-MM-DD|today|now|clear, number N|+N|-N, text with {{Property}}.' },
 }
 /** 새 속성 하나(초안 객체). c = { dbId, props: 지금까지의 속성(새로 만든 것 포함), names: 쓰는 이름 Set } */
 function aiNewProp(s, c) {
@@ -390,28 +394,151 @@ function aiPropFields(p, s, c, fresh) {
   if (s.button_label != null || s.button_action != null || (fresh && type === 'button')) {
     if (type !== 'button') throw aiErr('button_label and button_action apply only to button properties.')
     if (s.button_label != null || fresh) p.label = str(s.button_label).slice(0, 100)
-    if (s.button_action != null || fresh) p.action = aiButtonAction(s.button_action, c.props)
+    if (s.button_action != null || fresh) p.action = aiButtonAction(s.button_action, c.props, c.dbId)
   }
 }
-/** 버튼 속성의 동작: { kind: set | open | url, sets: [{ property, value }], url } → 앱의 action(속성 id · 옵션 id) */
-function aiButtonAction(a, props) {
+/** 버튼 동작을 이름으로(read 도구). 한 단계짜리 단순한 것은 예전 모양 { kind, sets, url }으로 보인다. */
+function aiButtonInfo(dbp, p) {
+  const steps = normAction(p.action).steps
+  const simple = (x) => !x.mode && !Array.isArray(x.value) && (!x.src || ['today', 'now', 'clear'].includes(x.src))
+  const one = steps.length === 1 && steps[0]
+  if (one && one.type === 'open' && one.target === 'this' && !one.how) return { kind: 'open' }
+  if (one && one.type === 'open' && one.target === 'url') return { kind: 'url', url: one.url }
+  if (one && one.type === 'edit' && one.target === 'this' && one.sets.every(simple)) return { kind: 'set', sets: one.sets.map((x) => aiButtonSetInfo(dbp, steps, dbp, x)) }
+  const target = (s) => {
+    if (s.target === 'made') return { target: 'created', step: btnStepNo(steps, s.from) }
+    if (s.target === 'rel') return { target: 'related', relation: (propById(dbp, s.rel) || {}).name || s.rel }
+    if (s.target === 'db') { const d = dbPageOf(s.db); return { target: 'database', database_id: s.db, ...(d ? { database: titleOf(d) } : null), ...(s.where && s.where.length ? { where: s.where.map((f) => ({ property: (d && propById(d, f.prop) || {}).name || f.prop, op: f.op, value: aiWhereValue(d, f) })), match: s.whereOp === 'or' ? 'any' : 'all' } : null) } }
+    if (s.target === 'page') return { target: 'page', page_id: s.page }
+    if (s.target === 'url') return { target: 'url', url: s.url }
+    return { target: 'this' }
+  }
+  return { steps: steps.map((s) => {
+    if (s.type === 'edit') { const tdb = btnTargetDb(dbp, steps, s); return { type: 'edit', ...target(s), sets: s.sets.map((x) => aiButtonSetInfo(dbp, steps, tdb, x)) } }
+    if (s.type === 'add') { const d = dbPageOf(s.db); return { type: 'add', database_id: s.db, ...(d ? { database: titleOf(d) } : null), sets: s.sets.map((x) => aiButtonSetInfo(dbp, steps, d, x)) } }
+    if (s.type === 'open') return { type: 'open', ...target(s), ...(s.how ? { open_as: s.how } : null) }
+    if (s.type === 'confirm') return { type: 'confirm', message: s.text, ...(s.ok ? { ok_text: s.ok } : null), ...(s.cancel ? { cancel_text: s.cancel } : null) }
+    return { type: 'icon', ...target(s), icon: s.icon }
+  }) }
+}
+const aiWhereValue = (d, f) => { const p = d && propById(d, f.prop); return p && (OPTION_TYPES.has(p.type) || PERSON_TYPES.has(p.type)) ? (optOf(p, f.value) || {}).name || f.value : f.value }
+function aiButtonSetInfo(dbp, steps, tdb, x) {
+  const t = tdb && propById(tdb, x.prop), o = { property: t ? t.name : x.prop }
+  if (x.mode) o.mode = x.mode
+  if (x.src === 'today' || x.src === 'now' || x.src === 'clear') o.value = x.src
+  else if (x.src === 'this') o.source = 'this_page'
+  else if (x.src === 'made') { o.source = 'created'; o.step = btnStepNo(steps, x.from) }
+  else if (x.src === 'copy') { o.source = 'copy'; o.from_property = (propById(dbp, x.copy) || {}).name || x.copy }
+  else if (x.src === 'fx') { o.source = 'formula'; o.formula = x.fx }
+  else if (t && t.type === 'relation') o.value = (Array.isArray(x.value) ? x.value : [x.value]).filter(Boolean).map((id) => titleOf(pageById(id)))
+  else if (t && (OPTION_TYPES.has(t.type) || t.type === 'person')) { const names = (Array.isArray(x.value) ? x.value : [x.value]).filter(Boolean).map((id) => (optOf(t, id) || {}).name || id); o.value = Array.isArray(x.value) ? names : names[0] || '' }
+  else o.value = x.value
+  return o
+}
+/** 버튼 동작(이름) → 앱의 action(속성 id · 옵션 id). c = { dbId, props } */
+function aiButtonAction(a, props, dbId = '') {
   if (a == null) return normAction(null)
-  if (!isObj(a) || !['set', 'open', 'url'].includes(a.kind)) throw aiErr('button_action must be {"kind": "set", "sets": [{"property", "value"}]}, {"kind": "open"} or {"kind": "url", "url": "https://… {{Property}}"}.')
-  if (a.kind === 'url') { if (!str(a.url).trim()) throw aiErr('A url button needs url.'); return normAction({ kind: 'url', url: str(a.url).trim() }) }
-  if (a.kind === 'open') return normAction({ kind: 'open' })
-  if (!Array.isArray(a.sets) || !a.sets.length) throw aiErr('A set button needs sets: [{"property", "value"}].')
-  const sets = a.sets.map((x, i) => {
-    if (!isObj(x)) throw aiErr(`sets[${i}] must be {"property", "value"}.`)
-    const t = aiFindProp(props, x.property)
-    if (!t || !BTN_SETTABLE.has(t.type)) throw aiErr(`sets[${i}]: ${JSON.stringify(str(x.property))} is not a property a button can set (${props.filter((q) => BTN_SETTABLE.has(q.type)).map((q) => q.name).join(', ')}).`)
-    let v = x.value == null ? '' : typeof x.value === 'boolean' ? (x.value ? 'true' : 'false') : String(x.value)
-    if (OPTION_TYPES.has(t.type) && v) { const o = (t.options || []).find((q) => q.name === v || q.id === v); if (!o) throw aiErr(`sets[${i}]: "${v}" is not an option of "${t.name}" (${aiOptNames(t)}).`); v = o.id }
-    if (t.type === 'checkbox' && !['true', 'false', 'toggle'].includes(v)) throw aiErr('A checkbox button value is true, false or toggle.')
-    if (t.type === 'date' && v && !['today', 'now', 'clear'].includes(v) && !parseDateLoose(v)) throw aiErr('A date button value is today, now, clear or a date.')
-    if (t.type === 'number' && v && !/^([+-]|=-)?\d+(\.\d+)?$/.test(v)) throw aiErr('A number button value is a number, +N, -N or =-N.')
-    return { prop: t.id, value: v }
+  if (!isObj(a)) throw aiErr('button_action must be an object: {"kind": "set", "sets": […]}, {"kind": "open"}, {"kind": "url", "url"} or {"steps": […]}.')
+  let steps = a.steps
+  if (!Array.isArray(steps)) {
+    if (a.kind === 'url') { if (!str(a.url).trim()) throw aiErr('A url button needs url.'); steps = [{ type: 'open', target: 'url', url: a.url }] }
+    else if (a.kind === 'open') steps = [{ type: 'open', target: 'this' }]
+    else if (a.kind === 'set') { if (!Array.isArray(a.sets) || !a.sets.length) throw aiErr('A set button needs sets: [{"property", "value"}].'); steps = [{ type: 'edit', target: 'this', sets: a.sets }] }
+    else throw aiErr('button_action must be {"kind": "set", "sets": […]}, {"kind": "open"}, {"kind": "url", "url"} or {"steps": […]}.')
+  }
+  if (!steps.length || steps.length > 30) throw aiErr('button_action.steps needs 1 to 30 steps.')
+  const propsOf = (id) => (id === dbId ? props : (dbPageOf(id) || { db: { props: null } }).db.props)
+  const out = []
+  const refStep = (n, at, where) => {
+    const k = Math.floor(Number(n)) - 1
+    if (!(k >= 0 && k < at) || out[k].type !== 'add') throw aiErr(`${where}: "step" must be the number of an earlier "add" step.`)
+    return out[k]
+  }
+  steps.forEach((x, i) => {
+    const at = `steps[${i}]`
+    if (!isObj(x)) throw aiErr(`${at} must be an object.`)
+    const s = { id: 's' + (i + 1), type: x.type }
+    let tprops = props
+    const target = (kinds) => {
+      const t = x.target == null ? 'this' : str(x.target)
+      if (!kinds.includes(t)) throw aiErr(`${at}.target must be one of ${kinds.join(', ')}.`)
+      if (t === 'this') s.target = 'this'
+      else if (t === 'created') { const m = refStep(x.step, i, at); s.target = 'made'; s.from = m.id; tprops = propsOf(m.db) }
+      else if (t === 'related') {
+        const r = aiFindProp(props, x.relation)
+        if (!r || r.type !== 'relation') throw aiErr(`${at}.relation must be a relation property of this database (${props.filter((q) => q.type === 'relation').map((q) => q.name).join(', ') || 'none'}).`)
+        s.target = 'rel'; s.rel = r.id; tprops = propsOf(r.db)
+      } else if (t === 'database') {
+        const id = str(x.database_id)
+        tprops = propsOf(id === 'self' ? dbId : id)
+        if (!tprops) throw aiErr(`${at}.database_id must be a database.`)
+        s.target = 'db'; s.db = id === 'self' ? dbId : id
+        s.where = (Array.isArray(x.where) ? x.where : []).map((f, j) => aiButtonWhere(f, tprops, `${at}.where[${j}]`))
+        if (x.match === 'any') s.whereOp = 'or'
+      } else if (t === 'page') { if (!pageById(str(x.page_id))) throw aiErr(`${at}.page_id must be a page.`); s.target = 'page'; s.page = str(x.page_id) }
+      else if (t === 'url') { if (!str(x.url).trim()) throw aiErr(`${at}.url is empty.`); s.target = 'url'; s.url = str(x.url).trim() }
+    }
+    const sets = () => {
+      if (!Array.isArray(x.sets)) throw aiErr(`${at}.sets must be an array of {"property", "value"}.`)
+      return x.sets.map((v, j) => aiButtonSet(v, tprops, props, out, i, `${at}.sets[${j}]`, dbId))
+    }
+    if (x.type === 'edit') { target(['this', 'created', 'related', 'database']); s.sets = sets() }
+    else if (x.type === 'add') {
+      const id = str(x.database_id) === 'self' ? dbId : str(x.database_id)
+      tprops = propsOf(id)
+      if (!tprops) throw aiErr(`${at}.database_id must be a database.`)
+      s.db = id; s.sets = sets()
+    } else if (x.type === 'open') { target(['this', 'created', 'page', 'url']); if (['side', 'center', 'full'].includes(x.open_as)) s.how = x.open_as }
+    else if (x.type === 'confirm') { s.text = str(x.message); s.ok = str(x.ok_text); s.cancel = str(x.cancel_text) }
+    else if (x.type === 'icon') { target(['this', 'created', 'related', 'database']); s.icon = str(x.icon).trim() }
+    else throw aiErr(`${at}.type must be edit, add, open, confirm or icon.`)
+    out.push(s)
   })
-  return normAction({ kind: 'set', sets })
+  return btnNormAction({ steps: out })
+}
+function aiButtonWhere(f, tprops, at) {
+  if (!isObj(f)) throw aiErr(`${at} must be {"property", "op", "value"}.`)
+  const p = aiFindProp(tprops, f.property)
+  if (!p) throw aiErr(`${at}: no property ${JSON.stringify(str(f.property))} (${tprops.map((q) => q.name).join(', ')}).`)
+  const ops = FILTER_OPS[opKind(p.type)], op = str(f.op)
+  if (!ops.some(([k]) => k === op)) throw aiErr(`${at}.op for "${p.name}" must be one of ${ops.map(([k]) => k).join(', ')}.`)
+  let value = f.value == null ? '' : String(f.value)
+  if (value && (OPTION_TYPES.has(p.type) || PERSON_TYPES.has(p.type))) { const o = propOpts(p).find((q) => q.name === value || q.id === value); if (!o) throw aiErr(`${at}: "${value}" is not an option of "${p.name}" (${aiOptNames(p)}).`); value = o.id }
+  return { prop: p.id, op, value }
+}
+/** 값 하나. tprops = 바꿀 페이지의 DB 속성, props = 누른 행의 DB 속성 */
+function aiButtonSet(x, tprops, props, steps, at, where, dbId) {
+  if (!isObj(x)) throw aiErr(`${where} must be {"property", "value"}.`)
+  const t = aiFindProp(tprops, x.property)
+  if (!t || !BTN_SETTABLE.has(t.type)) throw aiErr(`${where}: ${JSON.stringify(str(x.property))} is not a property a button can set (${tprops.filter((q) => BTN_SETTABLE.has(q.type)).map((q) => q.name).join(', ')}).`)
+  const o = { prop: t.id }, multi = BTN_MULTI.has(t.type)
+  if (x.mode != null && x.mode !== 'set') { if (!multi || !['add', 'remove', 'toggle'].includes(x.mode)) throw aiErr(`${where}.mode (add, remove, toggle) is for multi-select, person and relation properties.`); o.mode = x.mode }
+  const src = x.source == null || x.source === 'value' ? '' : str(x.source)
+  if (src === 'this_page') { if (t.type !== 'relation' || (t.db !== dbId && t.db !== 'self')) throw aiErr(`${where}: source "this_page" needs a relation to this database.`); o.src = 'this'; return o }
+  if (src === 'created') { const m = steps[Math.floor(Number(x.step)) - 1]; if (!m || Math.floor(Number(x.step)) > at || m.type !== 'add' || t.type !== 'relation' || t.db !== m.db) throw aiErr(`${where}: source "created" needs "step" = an earlier add step into the database "${t.name}" relates to.`); o.src = 'made'; o.from = m.id; return o }
+  if (src === 'copy') { const sp = aiFindProp(props, x.from_property); if (!sp) throw aiErr(`${where}.from_property must be a property of this database.`); o.src = 'copy'; o.copy = sp.id; return o }
+  if (src === 'formula') { const r = formulaCheck({ id: '\u0000ai-check', db: { props } }, str(x.formula)); if (!str(x.formula).trim() || r.error) throw aiErr(`${where}.formula: ${r.error || 'empty'}`); o.src = 'fx'; o.fx = str(x.formula); return o }
+  if (['today', 'now', 'clear'].includes(src)) { o.src = src; return o }
+  if (src) throw aiErr(`${where}.source must be value, today, now, clear, this_page, created, copy or formula.`)
+  let v = x.value
+  if (typeof v === 'string' && ['today', 'now', 'clear'].includes(v) && (t.type === 'date' || v === 'clear')) { o.src = v; return o }
+  if (multi) {
+    const names = (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map((n) => String(n))
+    if (t.type === 'relation') {
+      const rows = S.doc.pages.filter((q) => q.parent === t.db && !q.tpl)
+      o.value = names.map((n) => { const r = rows.find((q) => q.id === n) || rows.find((q) => (q.title || '') === n); if (!r) throw aiErr(`${where}: no page "${n}" in the related database.`); return r.id })
+    } else if (t.type === 'person') o.value = names.map((n) => { const q = personById(n) || personByName(n); if (!q) throw aiErr(`${where}: no person "${n}" (${aiOptNames(t)}).`); return q.id })
+    else o.value = names.map((n) => { const q = (t.options || []).find((z) => z.name === n || z.id === n); if (!q) throw aiErr(`${where}: "${n}" is not an option of "${t.name}" (${aiOptNames(t)}).`); return q.id })
+    if (!Array.isArray(v) && !o.mode && t.type === 'multi_select') o.mode = 'add' // 예전 모양: 옵션 하나는 추가
+    return o
+  }
+  v = v == null ? '' : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v)
+  if (OPTION_TYPES.has(t.type) && v) { const q = (t.options || []).find((z) => z.name === v || z.id === v); if (!q) throw aiErr(`${where}: "${v}" is not an option of "${t.name}" (${aiOptNames(t)}).`); v = q.id }
+  if (t.type === 'checkbox' && !['true', 'false', 'toggle'].includes(v)) throw aiErr('A checkbox button value is true, false or toggle.')
+  if (t.type === 'date' && v) { const d = parseDateLoose(v); if (!d) throw aiErr('A date button value is today, now, clear or a date.'); v = d }
+  if (t.type === 'number' && v && !/^([+-]|=-)?\d+(\.\d+)?$/.test(v)) throw aiErr('A number button value is a number, +N, -N or =-N.')
+  o.value = v
+  return o
 }
 /** 식들이 지금 속성 이름으로 읽히는지(행 없이 확인) */
 function aiCheckFormulas(props, list) {

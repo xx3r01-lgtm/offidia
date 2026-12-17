@@ -104,7 +104,7 @@
     bad.pages.push({ id: 'ar2', title: 'row2', parent: 'a', blocks: [] })
     const nb = E(`parseDocText(${JSON.stringify(JSON.stringify(bad))})`)
     ok('sanitize rows', nb.pages[1].props, { ff: [{ name: 'a.png', src: 'a.png' }], rr: ['ar'], uu: 1 })
-    ok('sanitize props', [nb.pages[0].db.props[5].prefix, nb.pages[0].db.props[5].next, nb.pages[0].db.props[6].action, nb.pages[0].db.props[7].expr, nb.pages[2].props.uu], ['AB', 3, { kind: 'set', url: '', sets: [] }, '', 2])
+    ok('sanitize props', [nb.pages[0].db.props[5].prefix, nb.pages[0].db.props[5].next, nb.pages[0].db.props[6].action, nb.pages[0].db.props[7].expr, nb.pages[2].props.uu], ['AB', 3, { steps: [] }, '', 2])
     // ---- 보기 모드
     E('setMode("view")'); await sleep(60)
     ok('view mode renders', [$$('.db').length, !!$('a.db-rel'), !!$('button.db-btn'), !!$('.db-file')], [2, true, true, true])

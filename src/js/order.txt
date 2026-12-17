@@ -17,6 +17,7 @@ page-icons.js
 core-fileformat.js
 core-sanitize.js
 core-model.js
+page-tags.js
 block-registry.js
 core-state.js
 people.js
@@ -60,6 +61,7 @@ ai-providers.js
 ai-chat.js
 ai-agent.js
 ai-chat-panel.js
+ai-images.js
 block-image.js
 block-image-tools.js
 block-media.js
@@ -70,6 +72,7 @@ db-core.js
 db-prop-types.js
 db-relation-rollup.js
 db-files-button.js
+db-button-steps.js
 db-formula.js
 db-values.js
 db-filter-sort.js
@@ -87,6 +90,7 @@ db-view-timeline.js
 db-view-feed.js
 db-subitems-deps.js
 db-popovers.js
+db-row-layout.js
 db-rows.js
 db-drag.js
 db-csv.js
@@ -109,6 +113,7 @@ mention-date.js
 backlinks.js
 block-extra-common.js
 block-table.js
+block-table-sel.js
 block-columns.js
 block-toc-breadcrumb.js
 tex-mathml.js
@@ -126,6 +131,7 @@ app-update.js
 ui-dialog.js
 search.js
 library.js
+tasks.js
 ui-more-menu.js
 zip.js
 export.js

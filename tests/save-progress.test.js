@@ -1,8 +1,10 @@
 // 저장 진행(sync-progress.js): 동기화 저장이 오래 걸리면 상태 표시에 보낸 비율 · 남은 시간 · 막대를 보인다.
+// 내려받기(다시 잇기 · 다른 곳에서 바뀐 내용)도 같은 추적기로 받은 비율 · 남은 시간을 보인다.
 // 1. 계산: 남은 시간 글(saveDur) · 진행 추적(saveTracker, 가짜 시계) · 로컬 파일 나눠 쓰기(writeChunked) · Dropbox 나눠 올리기의 전체 진행
+//    · 응답 본문 조각 읽기(readBody) · 다시 잇는 띠의 막대(cloudBusyBar)
 // 2. 로컬 파일: 느린 가짜 파일 핸들에 큰 문서를 저장하며 상태 표시를 지켜본다
 // 3. 서버(WebDAV): 실제 HTTP 서버(127.0.0.1)가 PUT 본문을 천천히 읽는다 — XMLHttpRequest의 업로드 진행으로 재는지,
-//    시간 제한이 마지막 진행부터 재지는지(느리게라도 올라가면 끊지 않고, 멈추면 끊는다)
+//    다른 곳에서 바뀐 문서를 천천히 보내면 받는 진행을 보이는지, 시간 제한이 마지막 진행부터 재지는지(느리게라도 오면 끊지 않고, 멈추면 끊는다)
 const http = require('node:http')
 const H = require('./lib/harness'), { ok, eq } = H
 
@@ -10,7 +12,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // 상태 표시가 바뀔 때마다 글 · 막대 · 툴팁 · 진행 상태를 모은다
 const WATCH = `(() => {
   window.__seen = []
-  const rec = () => { const s = ui.status; window.__seen.push({ text: s.textContent, bar: !!s.querySelector('.sbar'), title: s.title, saving: window.offidia.status().saving }) }
+  const rec = () => { const s = ui.status, st = window.offidia.status(); window.__seen.push({ text: s.textContent, bar: !!s.querySelector('.sbar'), title: s.title, saving: st.saving, loading: st.loading }) }
   new MutationObserver(rec).observe(ui.status, { childList: true, subtree: true, characterData: true })
   return 'ok'
 })()`
@@ -87,6 +89,41 @@ const ETA = /저장 중… \d+% · 약 \d+초 남음/
   eq('dropbox: progress counts the whole file across pieces; no progress asked → no progress option', dbx, {
     prog: [[4, 25], [10, 25], [14, 25], [20, 25], [24, 25], [25, 25]], withProg: [true, true, true, false] })
 
+  // 내려받기: 본문을 조각으로 읽으며 받은 바이트를 알린다. 전체는 아는 크기(없으면 Content-Length), 넘치면 모름(0)
+  const rb = await ev(`(async () => {
+    const keep = SAVE_PROG.chunk
+    SAVE_PROG.chunk = 4
+    const mk = (parts, headers = {}) => new Response(new ReadableStream({ start(c) { for (const p of parts) c.enqueue(new TextEncoder().encode(p)); c.close() } }), { headers })
+    try {
+      const a = [], b = [], c = [], alive = { n: 0 }
+      const text = await readBody(mk(['abc', 'defg', 'hi']), { total: 9, progress: (g, t) => a.push([g, t]), alive: () => alive.n++ })
+      const blob = await readBody(mk(['abc', 'defg'], { 'content-length': '7', 'content-type': 'text/html' }), { as: 'blob', progress: (g, t) => b.push([g, t]) })
+      const over = await readBody(mk(['abcdef', 'ghij']), { total: 8, progress: (g, t) => c.push([g, t]) })
+      return { text, a, alive: alive.n, blob: [blob instanceof Blob, await blob.text(), blob.type], b, over, c }
+    } finally { SAVE_PROG.chunk = keep }
+  })()`)
+  eq('download: reads the body in pieces, reports bytes against the known size (or Content-Length), unknown when it overflows', rb, {
+    text: 'abcdefghi', a: [[0, 9], [3, 9], [7, 9], [9, 9]], alive: 3, blob: [true, 'abcdefg', 'text/html'], b: [[0, 7], [3, 7], [7, 7]],
+    over: 'abcdefghij', c: [[0, 8], [6, 8], [10, 0]] })
+
+  // 다시 잇는 띠: 내려받는 동안 [중단] 앞에 막대와 '20% · 약 4초 남음'. 자주 바뀌는 글은 알려 주는 자리(role=status) 밖에
+  const bn = await ev(`(() => {
+    let c = 0
+    const t = saveTracker(() => {}, () => c), link = { p: 'gdrive', id: 'x', name: 'notion-private.html' }
+    const q = (s) => ui.banner.querySelector(s)
+    cloudBusyBar(link, 'stat')
+    const out = { stat: [q('.cl-bar-step').textContent, q('.cl-bar-prog').hidden] }
+    cloudBusyBar(link, 'read', 60.6 * 1048576)
+    c = 700; t.progress(0, 1000); c = 1700; t.progress(200, 1000)
+    cloudBusyBar(link, 'read', 60.6 * 1048576, t)
+    out.read = [q('.cl-bar-step').textContent, q('.cl-bar-prog').hidden, q('.cl-bar-eta').textContent, q('.cl-bar-prog .sbar').getAttribute('aria-valuenow'),
+      q('.cl-bar-prog .sbar i').style.width, !!q('[role=status] .cl-bar-eta'), q('.cl-bar-prog').title]
+    t.stop(); hideBanner()
+    return out
+  })()`)
+  eq('banner: no bar while checking the file; while downloading the bar and percent · time left outside the live region', bn, {
+    stat: ['파일 정보 확인', true], read: ['최신 내용 내려받기 · 60.6MB', false, '20% · 약 4초 남음', '20', '20%', false, '200 B / 1000 B · 200 B/s'] })
+
   // ==== 2. 로컬 파일: 느린 핸들에 큰 문서 ====
   await ev(`(() => {
     window.__slow = (name, data, delay) => {
@@ -134,11 +171,32 @@ const ETA = /저장 중… \d+% · 약 \d+초 남음/
       if (D.stallSink) { req.pause(); return }
       return slowRead(+new URL(req.url, 'http://x').searchParams.get('rate'), (b) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(String(b.length)) })
     }
+    // 본문을 천천히 보낸다(rate 바이트/초)
+    const slowWrite = (buf, rate) => {
+      let sent = 0
+      const tick = () => { const k = Math.min(64 * 1024, buf.length - sent); res.write(buf.subarray(sent, sent + k)); sent += k; if (sent >= buf.length) return res.end(); setTimeout(tick, (k / rate) * 1000) }
+      tick()
+    }
+    if (p === '/slowdoc') { // 클라우드에 다시 잇기 확인용: 지금 문서를 천천히
+      const buf = Buffer.from(D.content)
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': buf.length })
+      return slowWrite(buf, 6e6)
+    }
+    if (p === '/slowget') {
+      const q = new URL(req.url, 'http://x').searchParams, n = +q.get('n')
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': n })
+      return slowWrite(Buffer.alloc(n, 97), +q.get('rate'))
+    }
     if (p !== '/notes.html') { res.writeHead(404); return res.end() }
     const meta = { 'content-type': 'text/html; charset=utf-8', etag: `"t${D.seq}"`, 'last-modified': new Date(Date.UTC(2026, 11, 1) + D.seq * 1000).toUTCString() }
     if (req.method === 'OPTIONS') { res.writeHead(200, { dav: '1,2', allow: 'OPTIONS, GET, HEAD, PUT' }); return res.end() }
     if (req.method === 'HEAD') { res.writeHead(200, { ...meta, 'content-length': Buffer.byteLength(D.content) }); return res.end() }
-    if (req.method === 'GET') { res.writeHead(200, meta); return res.end(D.content) }
+    if (req.method === 'GET') {
+      if (!D.slowGet) { res.writeHead(200, meta); return res.end(D.content) }
+      const buf = Buffer.from(D.content)
+      res.writeHead(200, { ...meta, 'content-length': buf.length })
+      return slowWrite(buf, D.slowGet)
+    }
     if (req.method === 'PUT') {
       const t0 = Date.now()
       return slowRead(D.rate, (b) => { D.content = b.toString('utf8'); D.seq++; D.puts.push({ bytes: b.length, ms: Date.now() - t0 }); res.writeHead(204, { etag: `"t${D.seq}"` }); res.end() })
@@ -172,6 +230,56 @@ const ETA = /저장 중… \d+% · 약 \d+초 남음/
   ok(tot.length && tot.every((x) => x === put.bytes), 'dav: the total is the size of the PUT body', [tot.slice(-1), put.bytes])
   ok(D.content.includes('QUFBQUFBQUFB') && D.content.startsWith('<!DOCTYPE html>'), 'dav: the server holds the whole saved document')
   ok(/저장됨/.test(await P.textContent('.status')), 'dav: back to 저장됨', await P.textContent('.status'))
+
+  // 다른 곳에서 바꾼 큰 문서를 감시가 받는다: 서버가 GET 본문을 천천히 보낸다 → 상태 표시에 받은 비율 · 남은 시간
+  await evP(`window.__seen.length = 0`)
+  {
+    const OPEN = 'id="offidia-doc">', i = D.content.indexOf(OPEN) + OPEN.length, j = D.content.indexOf('</script>', i)
+    const d = JSON.parse(D.content.slice(i, j))
+    d.title = 'REMOTE-TITLE'
+    D.slowGet = 6e6
+    D.content = D.content.slice(0, i) + '\n' + JSON.stringify(d).replace(/</g, '\\u003c') + '\n' + D.content.slice(j)
+    D.seq++
+  }
+  const remoteBytes = Buffer.byteLength(D.content)
+  await P.waitForFunction(() => window.offidia.doc().title === 'REMOTE-TITLE', null, { timeout: 40000 })
+  D.slowGet = 0
+  const seenR = await P.evaluate(() => window.__seen)
+  const LOADING = /불러오는 중… \d+% · 약 \d+초 남음/
+  ok(seenR.some((s) => LOADING.test(s.text) && s.bar), 'dav reload: status shows the percent, the time left and the bar while downloading', seenR.map((s) => s.text))
+  ok(seenR.some((s) => /\n[\d.]+ MB \/ [\d.]+ MB · [\d.]+ (KB|MB)\/s$/.test(s.title)), 'dav reload: the tooltip shows bytes received / total and the speed', seenR.map((s) => s.title).slice(-2))
+  const ltot = seenR.filter((s) => s.loading && s.loading.total).map((s) => s.loading.total)
+  ok(ltot.length && ltot.every((x) => x === remoteBytes), 'dav reload: status().loading counts against the file size', [ltot.slice(-1), remoteBytes])
+  await P.waitForFunction(() => !window.__x('F.load'))
+  ok(/저장됨/.test(await P.textContent('.status')) && !(await P.$('.status .sbar')), 'dav reload: back to 저장됨 without the bar', await P.textContent('.status'))
+
+  // 클라우드에 다시 잇기(cloudResume): 위쪽 띠에 받은 비율 · 남은 시간. 가짜 공급자의 내려받기가 이 서버에서 천천히 온다(/slowdoc)
+  await evP(`(() => {
+    disconnect(true)
+    CLOUD.test = { name: 'TestCloud', fields: [], fatal401: () => false, errText: () => '',
+      stat: async (ref) => ({ id: ref.id, name: 'remote.html', rev: 'r1', size: ${remoteBytes}, modified: 1 }),
+      read: async (ref, known, signal, as, onProgress) => {
+        const res = await cloudFetch('/slowdoc', { timeout: 20000, signal, as, progress: onProgress, size: known && known.size })
+        return { text: res.body, id: ref.id, name: 'remote.html', rev: 'r1', size: ${remoteBytes}, modified: 1 }
+      },
+      write: async () => { throw new Error('no write in this test') } }
+    lsSet(cloudAuthKey('test'), { refresh: 'x', access: 'y', exp: Date.now() + 3600e3 })
+    lsSet(cloudLinkKey(), { p: 'test', id: 'f1', name: 'remote.html', auto: true })
+    window.__resume = cloudResume(false, { auto: true })
+    return 1
+  })()`)
+  await P.waitForFunction(() => /\d+% · 약 \d+초 남음/.test((document.querySelector('.banner[data-kind="cloud-busy"] .cl-bar-eta') || {}).textContent || ''), null, { timeout: 20000 })
+  const bar = await P.evaluate(() => { const b = document.querySelector('.banner[data-kind="cloud-busy"]'); return { step: b.querySelector('.cl-bar-step').textContent, eta: b.querySelector('.cl-bar-eta').textContent, now: +b.querySelector('.cl-bar-prog .sbar').getAttribute('aria-valuenow'), hidden: b.querySelector('.cl-bar-prog').hidden } })
+  await P.setViewportSize({ width: 980, height: 600 })
+  await P.locator('.banner[data-kind="cloud-busy"]').screenshot({ path: H.tmp('resume-banner.png') })
+  ok(/^최신 내용 내려받기 · [\d.]+MB$/.test(bar.step) && !bar.hidden && bar.now > 0 && bar.now < 100, 'resume: the banner shows the bar and percent · time left while downloading', bar)
+  eq('resume: connects once the download is done', await P.evaluate(() => window.__ev('window.__resume')), true)
+  eq('resume: the banner is gone and the cloud file is attached', await evP(`[bannerKind(), F.handle && F.handle.cloud]`), ['', 'test'])
+  await evP(`(() => { disconnect(true); cloudForget(); return 1 })()`)
+
+  // 내려받기의 시간 제한도 마지막 조각부터: 제한보다 오래 걸려도 조각이 계속 오면 끊지 않는다
+  const dl = await evP(`(async () => { const prog = [], t0 = performance.now(); const r = await cloudFetch('/slowget?n=8000000&rate=3000000', { timeout: 1200, as: 'blob', size: 8e6, progress: (g, t) => prog.push([g, t]) }); return { ok: r.ok, size: r.body.size, n: prog.length, first: prog[0], last: prog[prog.length - 1], ms: performance.now() - t0 } })()`)
+  ok(dl.ok && dl.size === 8e6 && dl.n > 5 && dl.first[0] === 0 && dl.last[0] === 8e6 && dl.last[1] === 8e6 && dl.ms > 1200, 'download: a slow download that keeps coming outlives the timeout and counts every byte', dl)
 
   // xhrSend의 시간 제한은 마지막 진행부터: 느리게(제한보다 오래) 올라가도 끊지 않고, 멈추면 끊는다
   const slow = await evP(`(async () => { const t0 = performance.now(); const r = await xhrSend('/sink?rate=4000000', { method: 'POST', body: new Blob([new Uint8Array(12e6)]), timeout: 1500, progress: () => {} }); return { status: r.status, body: r.body, ms: performance.now() - t0 } })()`)

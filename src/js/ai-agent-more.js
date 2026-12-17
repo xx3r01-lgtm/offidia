@@ -455,7 +455,7 @@ aiAddTools([
   },
   {
     name: 'press_button', label: tt('버튼 누르기'), icon: 'mouse-pointer-click', write: true,
-    description: 'Run a button as if the user clicked it: a button block on a page (page_id + block_id: its insert / new page / add row steps) or a button property of a database row (database_id + row_id + property: its "set values" action). Steps that open pages or links are not run; they are reported back.',
+    description: 'Run a button as if the user clicked it: a button block on a page (page_id + block_id: its insert / new page / add row steps) or a button property of a database row (database_id + row_id + property: its edit / add page / icon steps). Confirm steps are skipped. Steps that open pages or links are not run; they are reported back.',
     parameters: { type: 'object', properties: { page_id: { type: 'string' }, block_id: { type: 'string' }, database_id: { type: 'string' }, row_id: { type: 'string' }, property: { type: 'string' } } },
     prep(a, ctx) {
       if (str(a.database_id)) {
@@ -463,14 +463,15 @@ aiAddTools([
         if (!row || row.parent !== dbp.id) throw aiErr('row_id must be a row of this database.')
         if (pageLocked(row)) throw aiErr(`Row "${titleOf(row)}" is locked.`)
         if (p.type !== 'button') throw aiErr(`"${p.name}" is not a button property.`)
-        const act = normAction(p.action)
-        if (act.kind !== 'set') throw aiErr(`This button ${act.kind === 'url' ? 'opens a link' : 'opens the row'}; nothing to run. Tell the user instead.`)
-        if (!act.sets.length) throw aiErr('This button has no steps.')
+        const steps = normAction(p.action).steps
+        if (!steps.length) throw aiErr('This button has no steps.')
+        if (!steps.some(btnStepChanges)) throw aiErr('This button only opens pages or links; nothing to run. Tell the user instead.')
+        const opens = steps.filter((x) => x.type === 'open').length
         return {
-          title: tt('버튼 누르기'), target: `${aiQuote(row)} · ${p.label || p.name}`,
+          title: tt('버튼 누르기'), target: `${aiQuote(row)} · ${p.label || p.name}`, note: opens ? tt('열기 단계 {n}개는 건너뜀', { n: opens }) : undefined,
           apply() {
-            aiCommit(() => { for (const x of act.sets) { const t = propById(dbp, x.prop); if (t && BTN_SETTABLE.has(t.type)) applyButtonSet(row, t, x.value) } dbCacheClear() })
-            return { ok: true, row: aiRowInfo(dbp, row) }
+            const r = btnRunQuiet(dbp, row, steps, aiCommit)
+            return { ok: true, row: aiRowInfo(dbp, row), ...(r.made.length ? { created_page_ids: r.made } : null), ...(r.notRun.length ? { not_run: r.notRun } : null), ...(r.skipped ? { skipped_steps: r.skipped } : null) }
           },
           done: () => tt('{page}의 {button} 버튼 누름', { page: aiQuote(row), button: `“${aiClip(p.label || p.name, 20)}”` }),
           page: () => dbp.id,

@@ -11,7 +11,8 @@ Your notes, the viewer and the editor travel together. Open the file in a browse
 
 no server, no install, no account, no subscription.
 
-**[Try Offidia in your browser](https://cr545l.github.io/offidia/)**
+<a href="https://cr545l.github.io/offidia/"><img src="docs/media/try-in-browser.svg" height="56" alt="Try it in your browser"></a>&nbsp;&nbsp;
+<a href="https://github.com/cr545l/offidia/releases/latest/download/offidia.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/download-dark.svg"><img src="docs/media/download.svg" height="56" alt="Download offidia.html (latest release)"></picture></a>
 
 [![Latest release](https://img.shields.io/github/v/release/cr545l/offidia?label=release&color=2383e2)](https://github.com/cr545l/offidia/releases/latest)
 ![One file](https://img.shields.io/badge/app-one%20HTML%20file-555)
@@ -141,11 +142,13 @@ shows what will be added or replaced and waits for **Allow**, **Allow all in thi
 button under the input to **Read only** to keep it from changing anything. Each change is one step in the
 undo history, so **Ctrl+Z** takes it back.
 
-The chat starts with the current page; add other pages with `@`. It uses your own OpenAI or OpenRouter API key,
-or a local model server such as Ollama or LM Studio (document menu › **AI provider**). The key and the chat history
-stay in your browser and are never written into the file. A local server keeps everything on your computer and works
-offline; allow the page in its CORS setting (Ollama: `OLLAMA_ORIGINS=*`, LM Studio: **Enable CORS**) and give the
-model a context length of 32k tokens or more.
+The chat starts with the current page; add other pages with `@`. Attach images with the paperclip button, or paste
+or drop them into the chat; the AI can also look at the images in your pages (screenshots, diagrams, scanned text)
+when a question needs them. It uses your own OpenAI or OpenRouter API key, or a local model server such as Ollama or
+LM Studio (document menu › **AI provider**). The key, the chat history and attached images stay in your browser and
+are never written into the file. A local server keeps everything on your computer and works offline; allow the page
+in its CORS setting (Ollama: `OLLAMA_ORIGINS=*`, LM Studio: **Enable CORS**) and give the model a context length of
+32k tokens or more. To use images with a local server, pick a model that reads images (a vision model).
 
 ![Asking the AI chat to summarize Weekly Sync and move its action items to Launch Plan: it reads both pages, asks before adding a summary callout and three rows, and the new tasks appear in the Launch Plan table](docs/media/ai-chat.gif)
 

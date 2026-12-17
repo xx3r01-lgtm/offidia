@@ -102,7 +102,7 @@ function normalizeDb(raw) {
   })
   for (const v of views) normViewGroupCalc(v, props)
   if (!views.length) views.push(makeView('table', props, 'v0'))
-  return normAutomations(hierNormDb({ ...raw, props, views })) // 하위 항목 · 종속성 설정, 자동화
+  return rowLayoutNorm(normAutomations(hierNormDb({ ...raw, props, views }))) // 하위 항목 · 종속성 설정, 자동화, 페이지 레이아웃
 }
 function makeView(type, props, id = uid('v')) {
   const v = { id, name: VIEW_TYPES[type].label, type, sorts: [], filters: [], hidden: [], widths: {} }

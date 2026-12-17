@@ -38,11 +38,11 @@ function ancestors(page) {
 
 // ---- 변경 알림과 실행 취소 ----------------------------------------------------
 const changeHooks = []
-function touched() {
+/** p: 수정 시각을 움직일 페이지(기본은 지금 페이지. 할 일 모음처럼 다른 페이지를 고치는 곳은 그 페이지를 준다) */
+function touched(p = curPage()) {
   S.rev++
   const t = nowIso()
   S.doc.modified = t
-  const p = curPage()
   if (p && !pageLocked(p)) p.updated = t // 잠긴 페이지는 내용이 바뀌지 않는다(가져오기·하위 페이지 추가처럼 다른 곳을 바꾸는 일로 수정 시각이 움직이지 않게)
   for (const fn of changeHooks) fn()
 }
@@ -77,15 +77,15 @@ function noteInput(key) {
   S.runTimer = setTimeout(endRun, 1000)
   touched()
 }
-/** 구조 변경 하나 = 실행 취소 한 번. focus: [편집키, 오프셋|'end'] */
-function commit(fn, { render = true, focus = null } = {}) {
+/** 구조 변경 하나 = 실행 취소 한 번. focus: [편집키, 오프셋|'end'], page: 바뀐 페이지(수정 시각, 기본은 지금 페이지) */
+function commit(fn, { render = true, focus = null, page } = {}) {
   endRun()
   checkpoint()
   const depW = depWatch() // 종속성: 날짜가 바뀐 행의 후행을 같은 실행 취소 단계에서 옮긴다
   fn()
   depSettle(depW)
   for (const pg of S.doc.pages) if (Array.isArray(pg.blocks)) tidyColumns(pg.blocks) // 블록을 다른 페이지로 옮기는 변경도 있다
-  touched()
+  touched(page)
   if (render) renderAll()
   if (focus) focusEditable(focus[0], focus[1])
 }

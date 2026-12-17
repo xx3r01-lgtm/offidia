@@ -5,6 +5,17 @@
 .x-row input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--accent)}
 .modal .x-note{margin:2px 0 0;color:var(--muted);font-size:13px;line-height:1.6}
 .modal ul.x-note{padding-left:18px;margin:0 0 4px}
+/* 내보내기의 "링크된 페이지도 함께": 켜면 함께 나갈 페이지 목록 */
+.x-row .x-hint{margin-left:8px;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.x-linked-row input:disabled{opacity:.45}
+.x-linked{margin:-4px 0 2px;padding:6px 0 0 12px;border-left:2px solid var(--line)}
+.x-linked-list{max-height:168px;overflow:auto;display:flex;flex-direction:column}
+.x-linked-item{display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 4px;border-radius:4px}
+.x-linked-item .ic{flex:none;width:18px;text-align:center;line-height:1}
+.x-linked-item .ic img,.x-linked-item .ic svg{width:16px;height:16px;vertical-align:-3px}
+.x-linked-item .tt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x-linked-item small{margin-left:auto;padding-left:8px;color:var(--faint);font-size:12px;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal .x-linked .x-note{margin-top:4px;font-size:12.5px}
 .x-bar{height:6px;border-radius:3px;background:var(--hover);overflow:hidden;margin-top:14px}
 .x-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
 .modal .x-eta{margin:8px 0 0;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}

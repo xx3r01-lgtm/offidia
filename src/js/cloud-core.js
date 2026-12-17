@@ -93,10 +93,10 @@ const cloudAborted = () => cloudError('AbortError', tt('클라우드 연결을 �
  * signal: 사용자가 [중단]을 누르면 끊는다(AbortError). 내려받는 중이어도 바로 멈춘다.
  * as: 'blob'이면 성공한 응답의 본문을 Blob으로(큰 문서 — 글 하나의 상한을 넘을 수 있다). 실패한 응답은 언제나 글이다.
  * progress: 올리기에서 보낸 바이트를 progress(loaded, total)로 알린다(저장 진행 — sync-progress.js). 이때는 XMLHttpRequest로 보내고,
- *   시간 제한은 마지막 진행부터 잰다.
+ *   시간 제한은 마지막 진행부터 잰다. 내려받기(본문이 없는 요청)에서는 받은 바이트를 알린다(size: 미리 아는 크기 — readBody).
  */
 async function cloudFetch(url, opt = {}) {
-  const { timeout = CLOUD_TIMEOUT, signal, as, progress, ...rest } = opt
+  const { timeout = CLOUD_TIMEOUT, signal, as, progress, size, ...rest } = opt
   if (signal && signal.aborted) throw cloudAborted()
   const done = (status, ok, headers, body) => ({ status, ok, headers, body, json() { try { return typeof body === 'string' ? JSON.parse(body) : null } catch { return null } } })
   const netErr = (timedOut) => cloudError('NetworkError', timedOut ? tt('클라우드가 응답하지 않습니다(시간 초과)') : tt('클라우드에 연결할 수 없습니다(네트워크를 확인하세요)'))
@@ -106,11 +106,16 @@ async function cloudFetch(url, opt = {}) {
     try { r = await xhrSend(url, { ...rest, timeout, signal, progress }) } catch (e) { if (e && e.name === 'AbortError') throw cloudAborted(); throw netErr(e && e.name === 'TimeoutError') }
     return done(r.status, r.ok, r.headers, r.body)
   }
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeout), stop = () => ctl.abort()
+  // 내려받기에 progress가 있으면 본문을 조각으로 읽으며 받은 만큼을 알리고, 시간 제한은 마지막 조각부터 잰다(readBody). size: 미리 아는 크기
+  const ctl = new AbortController(), stop = () => ctl.abort()
+  let timer = 0
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), timeout) }
+  arm()
   if (signal) signal.addEventListener('abort', stop)
   try {
     const r = await fetch(url, { ...rest, signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' })
-    return done(r.status, r.ok, r.headers, as === 'blob' && r.ok ? await r.blob() : await r.text())
+    return done(r.status, r.ok, r.headers, r.ok && progress ? await readBody(r, { as, total: size, progress, alive: arm })
+      : as === 'blob' && r.ok ? await r.blob() : await r.text())
   } catch (e) {
     if (signal && signal.aborted) throw cloudAborted()
     throw netErr(e && e.name === 'AbortError')
@@ -128,7 +133,7 @@ const utf8Len = (s) => (typeof s === 'string' ? new TextEncoder().encode(s).leng
 // onProgress(sent, total): 올린 바이트(저장 진행 — sync-progress.js).
 // ref: { id, name, path? } — 공급자가 파일을 가리키는 값. 정보를 받을 때마다 이름 · 경로를 새로 고친다(다른 곳에서 바꿨을 수 있다).
 // signal: 다시 잇는 동안의 [중단](cloudResume). 끊기면 읽기가 AbortError로 멈춘다. 이은 뒤에는 null로 둔다(저장 · 감시와는 상관없다).
-// onStep('stat' | 'read'): 지금 하는 일(띠의 진행 표시)
+// onStep('stat' | 'read', size, prog): 지금 하는 일(띠의 진행 표시). 내려받는 동안에는 prog(받은 비율 · 남은 시간 — sync-progress.js)도 준다
 function cloudHandle(id, ref, signal = null) {
   const P = CLOUD[id]
   const live = () => { if (hd.signal && hd.signal.aborted) throw cloudAborted() }
@@ -142,9 +147,13 @@ function cloudHandle(id, ref, signal = null) {
       live(); if (hd.onStep) hd.onStep('stat')
       const m = hd.note(await P.stat(hd.ref, hd.signal)); live()
       // 내려받은 내용의 버전으로 스탬프를 맞춘다(정보를 본 뒤 내려받기 전에 또 바뀌었을 수 있다). as: 'blob'이면 Blob으로(readDocFile이 큰 파일을 조각으로 읽는다)
+      // 받는 동안 받은 비율 · 남은 시간을 보인다(띠 · 상태 표시 · 알림 — sync-progress.js의 loadTracker)
       const read = async (as) => {
         live(); if (hd.onStep) hd.onStep('read', m.size)
-        const r = hd.note(await P.read(hd.ref, m, hd.signal, as)); live()
+        const prog = loadTracker(hd, m.size)
+        let r
+        try { r = hd.note(await P.read(hd.ref, m, hd.signal, as, (sent, total) => prog.progress(sent, total))) } finally { prog.stop() }
+        live()
         file.rev = r.rev; file.size = r.size; file.lastModified = r.modified; return r.text
       }
       const file = { name: hd.name, size: m.size, lastModified: m.modified, rev: m.rev, text: () => read(), blob: () => read('blob') }
@@ -227,7 +236,7 @@ async function cloudResumeRun(job) {
     return fail(tt('{service}에 다시 로그인해야 합니다', { service: P.name }), true)
   }
   const hd = cloudHandle(link.p, link, sig)
-  hd.onStep = (step, size) => cloudBusyBar(link, step, size)
+  hd.onStep = (step, size, prog) => cloudBusyBar(link, step, size, prog)
   cloudBusyBar(link, 'stat')
   try { await hd.getFile() } catch (e) {
     if (sig.aborted) return null

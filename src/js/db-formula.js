@@ -124,15 +124,15 @@ function fxRenameProp(expr, old, name) {
   for (const [a, b, text] of edits.reverse()) expr = expr.slice(0, a) + text + expr.slice(b)
   return expr
 }
-/** 속성 이름 바꾸기(속성 메뉴). 같은 DB의 수식과 버튼 URL의 {{이름}}이 새 이름을 따라간다. */
+/** 속성 이름 바꾸기(속성 메뉴). 같은 DB의 수식과 버튼의 {{이름}} · 수식이 새 이름을 따라간다. */
 function renameProp(dbp, p, name) {
   const old = p.name
   p.name = name
   if (old === name || dbp.db.props.some((x) => x !== p && x.name === old)) return // 같은 이름의 다른 속성이 있으면 식은 그 속성을 가리킨다
   for (const x of dbp.db.props) {
     if (x.type === 'formula' && str(x.expr).includes(old)) x.expr = fxRenameProp(x.expr, old, name)
-    if (x.type === 'button' && isObj(x.action) && str(x.action.url).includes('{{')) x.action.url = x.action.url.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, n) => (n === old ? `{{${name}}}` : m))
   }
+  btnRenameProp(dbp, old, name) // 버튼의 {{이름}} · 수식
   dbCacheClear()
 }
 const FX_CACHE = new Map()

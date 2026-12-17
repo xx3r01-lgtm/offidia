@@ -218,7 +218,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const D = cd.database_id, rows0 = cd.row_ids
   let dbp = await pageOf(D)
   const prop = (n) => dbp.db.props.find((p) => p.name === n)
-  ok(prop('끝내기').label === '완료' && prop('끝내기').action.kind === 'set' && prop('끝내기').action.sets[0].prop === prop('상태').id, 'button property created with its action', prop('끝내기'))
+  ok(prop('끝내기').label === '완료' && prop('끝내기').action.steps[0].type === 'edit' && prop('끝내기').action.steps[0].sets[0].prop === prop('상태').id, 'button property created with its action', prop('끝내기'))
   const au = await one('update_database_automations', { database_id: D, add: [{ name: '완료일 기록', trigger: { type: 'edit', property: '상태', to: '완료' }, actions: [{ property: '완료일', now: true }] }] })
   dbp = await pageOf(D)
   ok(au.ok && dbp.db.automations.length === 1 && dbp.db.automations[0].trigger.to === prop('상태').options.find((o) => o.name === '완료').id, 'automation added (names → ids)', dbp.db.automations)

@@ -179,6 +179,7 @@ async function session(D, { cookie = false, secure = false } = {}) {
     const before = D.content
     const next = SHELL.replace('<title>', '<!-- NEW-APP-BUILD --><title>')
     await T.addText('MARK-BEFORE-UPDATE')
+    eq('update: [적용] writes to the server file', await page.evaluate(() => window.__x('updMode')()), 'file') // updApplyTarget → 연결된 서버 파일
     await page.evaluate((html) => window.__x('updInstall')(html, '9.9.9'), next)
     ok(await until(() => D.content.includes('NEW-APP-BUILD')), 'update: new app written to the server file')
     ok(D.content.includes('MARK-BEFORE-UPDATE') && docOf(D.content).pages.length === docOf(before).pages.length, 'update: document kept in the new file')

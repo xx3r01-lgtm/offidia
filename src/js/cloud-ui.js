@@ -3,7 +3,7 @@
 //   → adopt로 저장 대상으로 삼는다. 이어 둔 파일이 있으면(link) 로그인만 다시 하고 그 파일에 잇는다.
 const CLOUD_IDS = ['dropbox', 'gdrive']
 const CLOUD_LAST = 'offidia:cloud-last'
-const cloudWhen = (ms) => (ms ? new Date(ms).toLocaleString(UI_LOCALE) : '')
+const cloudWhen = (ms) => (ms ? new Date(ms).toLocaleString(UI_DATE_LOCALE) : '')
 const cloudSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB')
 
 /** 클라우드에 잇는다. link: 다시 이을 파일(로그인만 다시). true: 연결됨 */
@@ -26,7 +26,7 @@ async function cloudConnectFlow(link = null, signal = null) {
   const relink = !!(link && link.p === id)
   const hd = relink ? cloudHandle(id, link, signal) : await cloudChooseFile(id)
   if (!hd || signal?.aborted) return false
-  if (relink && signal) hd.onStep = (step, size) => cloudBusyBar(link, step, size)
+  if (relink && signal) hd.onStep = (step, size, prog) => cloudBusyBar(link, step, size, prog)
   if (F.handle && !F.handle.cloud && dirty()) { try { await flush() } catch { /* 로컬 파일에 못 써도 클라우드로 옮긴다 */ } }
   const ok = await adopt(hd, true, relink)
   if (!ok) return false
@@ -259,14 +259,29 @@ function cloudAskBar(link) {
     h('button', { class: 'primary', onclick: () => { void cloudResume(true, auto.checked ? { setAuto: true } : {}) } }, tt('연결'))])
 }
 /** 잇는 동안: 무엇을 하는지와 [중단]. 단계만 바뀌면 글만 고친다 */
-function cloudBusyBar(link, step, size) {
+// prog: 내려받는 동안의 진행(sync-progress.js의 loadTracker). 받은 비율의 막대와 '20% · 약 8초 남음'을 [중단] 앞에 보인다.
+//   자주 바뀌므로 알려 주는 자리(role=status) 밖에 둔다 — 화면 낭독기가 1초마다 읽지 않게
+function cloudBusyBar(link, step, size, prog) {
   const what = step === 'read' ? (size ? tt('최신 내용 내려받기 · {size}', { size: cloudSize(size) }) : tt('최신 내용 내려받기')) : tt('파일 정보 확인')
-  const cur = bannerKind() === 'cloud-busy' && $('.cl-bar-step', ui.banner)
-  if (cur) { cur.textContent = what; return }
-  showBanner('cloud-busy', [h('span', { class: 'cl-spin', 'aria-hidden': 'true' }),
-    h('span', { class: 'grow', role: 'status' }, ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), ' ', h('span', { class: 'cl-bar-step' }, what)),
-    h('button', { class: 'cl-bar-stop', onclick: () => cloudStop() }, svgIcon('x'), tt('중단')),
-    cloudLocalEditButton()])
+  if (!(bannerKind() === 'cloud-busy' && $('.cl-bar-step', ui.banner))) {
+    showBanner('cloud-busy', [h('span', { class: 'cl-spin', 'aria-hidden': 'true' }),
+      h('span', { class: 'grow', role: 'status' }, ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), ' ', h('span', { class: 'cl-bar-step' }, what)),
+      h('span', { class: 'cl-bar-prog', hidden: true },
+        h('span', { class: 'sbar', role: 'progressbar', 'aria-label': tt('최신 내용 내려받기'), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i')),
+        h('span', { class: 'cl-bar-eta' })),
+      h('button', { class: 'cl-bar-stop', onclick: () => cloudStop() }, svgIcon('x'), tt('중단')),
+      cloudLocalEditButton()])
+  }
+  const B = ui.banner, st = $('.cl-bar-step', B), pg = $('.cl-bar-prog', B)
+  if (st.textContent !== what) st.textContent = what
+  const frac = step === 'read' && prog ? prog.frac() : -1
+  pg.hidden = frac < 0
+  if (frac < 0) return
+  const pct = Math.floor(frac * 100), bar = $('.sbar', pg)
+  bar.setAttribute('aria-valuenow', String(pct))
+  $('i', bar).style.width = pct + '%'
+  $('.cl-bar-eta', pg).textContent = prog.brief()
+  pg.title = prog.detail()
 }
 /** 묻지 않고 잇다가 못 이었다: 이유와 [다시 시도](로그인이 필요하면 [로그인…]). 다시 시도는 물어 가며 잇는다 */
 function cloudFailBar(link, msg, login = false) {

@@ -3,7 +3,7 @@
 //  관계형 { db: 대상 DB 페이지 id, pair?: 대상 DB의 짝 속성 id }  값 = 대상 행 id 배열. pair가 있으면 양방향으로 맞춘다
 //  롤업   { rel: 이 DB의 관계형 속성 id, target: 대상 DB의 속성 id, calc: ROLLUP_CALCS의 키 }
 //  파일   값 = [{ name, src: 'asset:키' | 주소 | 상대 경로, type?, size? }]
-//  버튼   { label?, action: { kind: 'set'|'open'|'url', sets: [{ prop, value }], url } }
+//  버튼   { label?, action: { steps: [단계…] } }          단계 모양은 db-button-steps.js
 //  ID     { prefix, next }                           값 = 번호(행마다 고유). 글자는 "접두사-번호"
 //  날짜   값 = 'YYYY-MM-DD' | 'YYYY-MM-DDTHH:mm' | '시작/끝'(기간)
 //  상태   옵션마다 group: 'todo' | 'doing' | 'done'
@@ -18,11 +18,8 @@ function normalizePropExtra(out, p) {
     case 'unique_id': out.prefix = cleanPrefix(p.prefix); out.next = Number.isInteger(p.next) && p.next > 0 ? p.next : 1; break
   }
 }
-function normAction(a) {
-  a = isObj(a) ? a : {}
-  return { ...a, kind: ['set', 'open', 'url'].includes(a.kind) ? a.kind : 'set', url: str(a.url),
-    sets: (Array.isArray(a.sets) ? a.sets : []).filter((s) => isObj(s) && str(s.prop)).map((s) => ({ prop: s.prop, value: typeof s.value === 'number' ? String(s.value) : str(s.value) })) }
-}
+/** 버튼 동작 { steps } — 모양과 예전 모양 { kind, sets, url } 바꾸기는 db-button-steps.js */
+function normAction(a) { return btnNormAction(a) }
 /** 유형을 막 바꿨거나 새로 만든 속성의 덧필드 기본값 */
 function initPropExtra(dbp, p) {
   switch (p.type) {

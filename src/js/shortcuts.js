@@ -59,6 +59,8 @@ const SHORTCUTS = [
     [tt('들여쓰기 / 내어쓰기'), 'Tab / Shift+Tab'], [tt('블록 위·아래로 옮기기'), 'Ctrl+Shift+↑ / ↓'], [tt('블록 복제'), 'Ctrl+D'], [tt('댓글'), 'Ctrl+Shift+M'],
     [tt('할 일 체크 · 토글(목록·제목) 펼치기'), 'Ctrl+Enter'], [tt('지금 블록 선택'), 'Esc'], [tt('선택을 위·아래로 늘리기'), 'Shift+↑ / ↓'], [tt('모든 블록 선택'), tt('Ctrl+A 두 번')],
     [tt('표: 다음 칸 / 이전 칸 · 아래 칸'), 'Tab / Shift+Tab · Enter'],
+    [tt('표: 칸 범위 선택'), tt('칸에서 끌기 · Shift+클릭 · Shift+화살표')], [tt('고른 칸 비우기 · 복사 · 붙여넣기'), 'Delete · Ctrl+C · Ctrl+V'],
+    [tt('고른 칸 색'), tt('오른쪽 클릭')],
   ]],
   [tt('데이터베이스'), [
     [tt('행 선택 / 범위 선택'), tt('Ctrl+클릭 / Shift+클릭')], [tt('여러 행 선택'), tt('표 왼쪽 빈 곳에서 끌기')], [tt('고른 행 삭제'), 'Delete'], [tt('행 선택 해제 · 열린 창 닫기'), 'Esc'],
@@ -96,6 +98,7 @@ function moreMenuExtra(anchor) {
     { label: tt('테마'), icon: isDark() ? '🌙' : '☀', hint: THEME_LABEL[getTheme()] + ' · Ctrl+Shift+L', action: () => openThemeMenu(rect) },
     { label: tt('단축키'), icon: '⌨', hint: 'Ctrl+Shift+/', action: openShortcutHelp },
     { label: tt('언어') + (UI_LANG === 'en' ? '' : ' · Language'), icon: 'languages', hint: UI_LANGS[UI_LANG], action: () => openUiLangMenu(rect) },
+    uiRegionChoices().length > 1 && { label: tt('날짜 형식'), icon: 'calendar', hint: UI_SAMPLE_DAY.toLocaleDateString(UI_DATE_LOCALE), action: () => openUiRegionMenu(rect) },
     { label: tt('AI 프로바이더'), icon: 'key-round', hint: aiStatusHint(), action: openAiSettings },
     updMenuItem(), // 업데이트 확인 / 새 버전으로 업데이트…
   ].filter(Boolean)

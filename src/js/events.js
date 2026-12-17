@@ -62,7 +62,7 @@ function bindEvents() {
     if (e.defaultPrevented) return
     if (menuKeydown(e)) return
     if (e.key === 'Escape' && pop) { e.preventDefault(); closePop(); return }
-    if (sink && e.target === sink && blockSelKeydown(e)) return
+    if (sink && e.target === sink && (blockSelKeydown(e) || tselKeydown(e))) return
     if (dbKeydown(e)) return
     if (e.key === 'Escape') hideFmt()
   })

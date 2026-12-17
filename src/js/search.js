@@ -1,6 +1,7 @@
 // ---- 검색 (Ctrl+P) ----------------------------------------------------------
 // 검색어는 공백으로 나눈 낱말이 모두 들어 있어야 한다. 필터: 범위(제목+내용 / 제목만 / 지금 페이지 안),
 // 위치(어느 페이지 아래), 종류(페이지 / 데이터베이스 / 행), 날짜(수정일·생성일), 정렬. 검색어가 없으면 최근 페이지부터.
+// 태그: 검색어의 #태그 · #"두 낱말" 은 그 태그가 붙은 페이지만, -#태그 는 붙지 않은 페이지만 남긴다(searchTagTokens). 태그 단추는 #태그를 검색어에 더한다.
 const blockPlain = (b) => (BLOCK_DEFS[b.type] ? (BLOCK_DEFS[b.type].plain ? BLOCK_DEFS[b.type].plain(b) : '') : b.type === 'code' ? (b.text || '') + codeCapPlain(b) : MEDIA_TYPES.has(b.type) ? mediaPlain(b) : htmlToText(b.html || b.caption || b.label || ''))
 const pageKind = (p) => (p.db ? 'db' : isRowPage(p) ? 'row' : 'page')
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -12,11 +13,29 @@ function markTerms(text, terms) {
 }
 /** 검색 결과의 블록으로 가기: 블록 링크와 같은 동작(jumpToBlock). */
 const revealBlock = (id) => jumpToBlock(id)
-function openSearch() {
+/** 검색어에서 태그 조건을 떼어 낸다: { tags: [{ name, not }], rest: 나머지 검색어 }. 이름 없는 # 은 버린다(치는 중). */
+function searchTagTokens(q) {
+  const tags = []
+  const rest = q.replace(/(^|\s)(-?)#(?:"([^"]*)"?|(\S*))/g, (m, sp, not, quoted, plain) => {
+    const name = tagClean(quoted != null ? quoted : plain)
+    if (name) tags.push({ name, not: !!not })
+    return sp
+  })
+  return { tags, rest: rest.trim() }
+}
+/** 태그 조건 하나 → (페이지) => 맞는가. 문서에 그 이름(이나 그 아래 태그)이 있으면 그 태그와 하위 태그, 없으면 그렇게 시작하는 태그(치는 중). */
+function tagMatcher(cond, known) {
+  const k = tagKey(cond.name)
+  const exact = [...known].some((x) => x === k || x.startsWith(k + '/'))
+  const hit = (p) => pageTags(p).some((t) => (exact ? tagWithin(t, k) : t.toLowerCase().startsWith(k)))
+  return cond.not ? (p) => !hit(p) : hit
+}
+function openSearch(init = '') {
   if ($('.modal-back')) return
   closeMenu(); closePop(); hideFmt()
   const st = { scope: 'all', under: null, kind: '', field: 'updated', range: '', from: '', to: '', sort: 'rel' }
-  const input = h('input', { spellcheck: 'false' })
+  const input = h('input', { spellcheck: 'false', value: str(init) })
+  const tagsAll = docTags()
   const results = h('div', { class: 'results' })
   const bar = h('div', { class: 'sf' })
   const tplEd = tplEditIds()
@@ -24,7 +43,8 @@ function openSearch() {
   // 댓글도 찾는다: 블록 댓글은 그 블록으로, 페이지 토론은 페이지로 간다
   const commentsOf = (p) => (Array.isArray(p.comments) ? p.comments.map((t) => ({ id: t.block && blockById(t.block, p) ? t.block : null, text: cmSearchText({ comments: [t] }).trim() })).map((c) => ({ id: c.id, text: c.text && '💬 ' + c.text })) : [])
   const propsOf = (p) => (isRowPage(p) ? [{ id: null, text: rowSearchText(p).trim() }] : []) // 행의 속성 값(관계형·파일·수식 결과 포함)
-  const blocksOf = (it) => it.blocks || (it.blocks = [...it.p.blocks.map((b) => ({ id: b.id, text: blockPlain(b) })), ...commentsOf(it.p), ...propsOf(it.p)].filter((b) => b.text.trim()))
+  const tagsOf = (p) => (pageTags(p).length ? [{ id: null, text: pageTags(p).map((t) => '#' + t).join(' ') }] : []) // 태그 이름도 낱말로 찾는다
+  const blocksOf = (it) => it.blocks || (it.blocks = [...it.p.blocks.map((b) => ({ id: b.id, text: blockPlain(b) })), ...commentsOf(it.p), ...propsOf(it.p), ...tagsOf(it.p)].filter((b) => b.text.trim()))
   const recent = recentIds()
   const stamp = (p, field) => Date.parse(field === 'created' ? p.created : p.updated || p.created) || 0
   let list = [], rows = [], active = 0
@@ -43,11 +63,52 @@ function openSearch() {
       st.scope === 'page' ? null : h('button', { type: 'button', class: under ? 'on' : null, title: tt('특정 페이지 아래에서만 찾기'), 'aria-haspopup': 'listbox', onclick: (e) => openLoc(e.currentTarget) },
         under ? [pageIcon(under), ' ' + tt('{title} 아래', { title: under.title || tt('제목 없음') })] : tt('모든 위치'), svgIcon('chevron-down', 'dd')),
       st.scope === 'page' ? null : sel([['', tt('모든 종류')], ['page', tt('페이지')], ['db', tt('데이터베이스', null, 'filter')], ['row', tt('데이터베이스 행')]], st.kind, (v) => { st.kind = v }, tt('종류')),
+      st.scope === 'page' || !tagsAll.size ? null : h('button', { type: 'button', class: 'sf-tag' + (searchTagTokens(input.value).tags.length ? ' on' : ''), title: tt('태그로 거르기'), 'aria-haspopup': 'listbox', onclick: (e) => openTagPick(e.currentTarget) },
+        withIcon('tag', tt('태그')), svgIcon('chevron-down', 'dd')),
       st.scope === 'page' ? null : sel([['', tt('모든 날짜')], ['today', tt('오늘')], ['7', tt('지난 7일')], ['30', tt('지난 30일')], ['custom', tt('직접 지정…')]], st.range, (v) => { st.range = v }, tt('날짜')),
       st.scope !== 'page' && st.range ? sel([['updated', tt('수정일 기준')], ['created', tt('생성일 기준')]], st.field, (v) => { st.field = v }, tt('날짜 기준')) : null,
       ...(st.scope !== 'page' && st.range === 'custom' ? [date('from'), date('to')] : []),
       st.scope === 'page' ? null : sel([['rel', tt('관련도순')], ['updated', tt('최근 수정순')], ['created', tt('최근 생성순')], ['name', tt('이름순')]], st.sort, (v) => { st.sort = v }, tt('정렬'))].filter(Boolean))
-    input.placeholder = st.scope === 'page' ? tt('지금 페이지 안에서 찾기') : tt('페이지 제목이나 내용으로 검색')
+    input.placeholder = st.scope === 'page' ? tt('지금 페이지 안에서 찾기') : tagsAll.size ? tt('페이지 제목이나 내용, #태그로 검색') : tt('페이지 제목이나 내용으로 검색')
+  }
+  // 태그 고르기: 위치 고르기처럼 단추 아래로 펼친다. 고르면 검색어에 #태그를 더하고(이미 있으면 뺀다) 검색 칸으로 돌아온다.
+  const openTagPick = (btn) => {
+    const q = h('input', { type: 'text', class: 'pq', placeholder: tt('태그 찾기'), spellcheck: 'false', 'aria-label': tt('태그로 거르기') })
+    const box = h('div', { class: 'mv-list', role: 'listbox' })
+    let found = [], at = 0
+    const using = () => new Set(searchTagTokens(input.value).tags.filter((t) => !t.not).map((t) => tagKey(t.name)))
+    const paintPick = () => [...box.children].forEach((el, i) => el.classList.toggle('active', i === at))
+    const pick = (e) => {
+      if (!e) return
+      closePop()
+      const on = using().has(e.key)
+      const toks = searchTagTokens(input.value)
+      const keep = toks.tags.filter((t) => tagKey(t.name) !== e.key || t.not).map((t) => (t.not ? '-' : '') + tagToken(t.name))
+      input.value = [...keep, ...(on ? [] : [tagToken(e.name)]), toks.rest].filter(Boolean).join(' ') + ' '
+      renderBar(); render(); input.focus()
+    }
+    const fill = () => {
+      const cur = using()
+      found = tagRank([...tagsAll.values()], q.value).slice(0, 100)
+      at = Math.min(at, Math.max(0, found.length - 1))
+      box.replaceChildren(...found.map((e, i) => h('div', { class: 'oi', role: 'option', 'aria-selected': cur.has(e.key) ? 'true' : 'false', onmousedown: (ev) => ev.preventDefault(), onclick: () => pick(e), onmousemove: () => { if (at !== i) { at = i; paintPick() } } },
+        tagPill(e.name), h('small', null, String(e.count)), cur.has(e.key) ? h('span', { class: 'ck' }, svgIcon('check')) : null)))
+      if (!found.length) box.append(h('div', { class: 'pad', style: 'color:var(--faint)' }, tt('결과 없음')))
+      paintPick()
+    }
+    q.addEventListener('input', () => { at = 0; fill() })
+    q.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (!found.length) return
+        at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length
+        paintPick()
+        box.children[at].scrollIntoView({ block: 'nearest' })
+      } else if (e.key === 'Enter') { e.preventDefault(); pick(found[at]) }
+    })
+    fill()
+    openPop(btn, () => h('div', null, q, box), { focus: '.pq', cls: 'search-loc search-tag', onClose: () => { if (back.isConnected && !back.contains(document.activeElement)) input.focus() } })
   }
   // 위치 고르기: 다른 필터(고르기 칸)처럼 단추 아래로 펼친다. 페이지 제목으로 걸러 고르면 그 페이지와 하위만 찾는다.
   const openLoc = (btn) => {
@@ -107,7 +168,9 @@ function openSearch() {
   }
   const pathOf = (p) => ancestors(p).map((a) => a.title || tt('제목 없음')).join(' / ')
   const compute = () => {
-    const q = input.value.trim().toLowerCase(), terms = q.split(/\s+/).filter(Boolean)
+    // 태그가 하나도 없는 문서에서는 # 도 그냥 글자로 찾는다
+    const toks = tagsAll.size ? searchTagTokens(input.value.trim()) : { tags: [], rest: input.value.trim() }, q = toks.rest.toLowerCase(), terms = q.split(/\s+/).filter(Boolean)
+    const tagOk = toks.tags.map((t) => tagMatcher(t, tagsAll.keys()))
     if (st.scope === 'page') {
       const it = index.find((x) => x.p.id === S.pageId)
       const hits = !it || !terms.length ? [] : blocksOf(it).filter((b) => { const low = b.text.toLowerCase(); return terms.every((t) => low.includes(t)) })
@@ -118,6 +181,7 @@ function openSearch() {
     for (const it of index) {
       const p = it.p
       if (st.kind && pageKind(p) !== st.kind) continue
+      if (!tagOk.every((ok) => ok(p))) continue
       if (st.under && p.id !== st.under && !ancestors(p).some((a) => a.id === st.under)) continue
       if (!inRange(p)) continue
       const hit = { p, score: 0, block: null, text: '' }
@@ -146,10 +210,10 @@ function openSearch() {
       name: (a, b) => cmpText(a.p.title || tt('제목 없음'), b.p.title || tt('제목 없음')),
     }
     hits.sort(by[st.sort]) // 안정 정렬: 같은 값이면 문서 순서
-    return { terms, hits }
+    return { terms, hits, tagged: tagOk.length > 0 }
   }
   const render = () => {
-    const { terms, hits, inPage } = compute()
+    const { terms, hits, inPage, tagged } = compute()
     list = hits.slice(0, 50)
     active = 0
     const out = []
@@ -161,8 +225,9 @@ function openSearch() {
         h('span', null, inPage ? '¶' : pageIcon(p)),
         h('div', { class: 'rb' }, inPage ? markTerms(snippet(it.text, terms), terms) : markTerms(p.title || tt('제목 없음'), terms),
           path ? h('small', null, path) : null,
-          !inPage && it.text ? h('small', null, markTerms(snippet(it.text, terms), terms)) : null),
-        when ? h('span', { class: 'rd' }, new Date(when).toLocaleDateString(UI_LOCALE)) : null)
+          !inPage && it.text ? h('small', null, markTerms(snippet(it.text, terms), terms)) : null,
+          tagged && pageTags(p).length ? h('span', { class: 'rtags' }, pageTags(p).slice(0, 4).map((t) => tagPill(t))) : null),
+        when ? h('span', { class: 'rd' }, new Date(when).toLocaleDateString(UI_DATE_LOCALE)) : null)
       // 검색어도 필터도 없을 때: 최근 연 페이지를 먼저 보여 준다
       if (!inPage && !terms.length && st.sort === 'rel') {
         const isRecent = recent.includes(p.id), prev = list[i - 1]
@@ -187,7 +252,7 @@ function openSearch() {
   }
   const back = h('div', { class: 'modal-back', style: 'place-items:start center;padding-top:12vh', onmousedown: (e) => { if (e.target === back) close() } },
     h('div', { class: 'modal search' }, input, bar, results))
-  input.addEventListener('input', render)
+  input.addEventListener('input', () => { render(); const on = searchTagTokens(input.value).tags.length > 0, b = bar.querySelector('.sf-tag'); if (b) b.classList.toggle('on', on) })
   back.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape') { e.preventDefault(); close(); return }
@@ -199,5 +264,6 @@ function openSearch() {
   renderBar()
   render()
   input.focus()
+  if (init) input.setSelectionRange(input.value.length, input.value.length)
 }
 

@@ -1,20 +1,4 @@
-// ---- 행 페이지의 속성 ----------------------------------------------------------------
-function renderRowProps(row, dbp, edit) {
-  const box = h('div', { class: 'db-props' })
-  if (dbLocked(dbp.id)) box.classList.add('locked')
-  for (const p of dbp.db.props) {
-    if (p.type === 'title') continue
-    const v = h('div', { class: 'v' + (edit && editableProp(p) ? ' ed' : '') + ' t-' + p.type }, renderValue(row, p))
-    if (isEmptyVal(row, p) && effType(p) !== 'checkbox') v.append(h('span', { class: 'faint' }, tt('비어 있음')))
-    bindValueCell(v, dbp.id, row.id, p.id)
-    box.append(h('div', { class: 'db-prop' },
-      h('div', { class: 'k', title: edit ? tt('눌러서 속성 편집') : p.name, onclick: edit ? (e) => openPropMenu(dbp.id, p.id, e.currentTarget, null) : null },
-        h('span', { class: 'pi' }, typeIcon(p.type)), h('span', { class: 'pn' }, p.name)), v))
-  }
-  hierRowPanel(box, row, dbp, edit)
-  if (edit) box.append(h('div', { class: 'db-prop-add', onclick: (e) => addProp(dbp.id, e.currentTarget, null) }, ico(tt('+ 속성 추가'))))
-  return box
-}
+// ---- 행 페이지의 속성: db-row-layout.js ----------------------------------------------------
 
 // ---- 팝오버 (속성·필터·정렬·옵션·날짜 편집) ---------------------------------------------
 let pop = null
@@ -202,55 +186,80 @@ function startCellEdit(dbId, rowId, propId, inProps = false) {
   return true
 }
 
-function openOptionPop(dbId, rowId, propId, anchor) {
+/** 고르기 창 틀(선택 · 다중 선택 · 상태 옵션, 페이지 태그 — page-tags.js): 고른 것(× 로 빼기) · 입력칸(찾기 · 만들기) · 목록.
+ *  입력칸은 그대로 두고 목록만 다시 그린다(한글 조합이 끊기지 않게). 고르면 입력칸을 비운다.
+ *  model() → null(대상이 사라짐 — 닫는다) | { multi, hint, cur: [{ name, color, cls, item }], items(q) → [{ item, row: 노드들 }], empty: 글 | (q) → 글 }
+ *  pick(item) → true면 열어 둔 채 다시 그리고, 아니면 닫는다. 고른 것의 × 와 빈 칸의 Backspace(multi일 때 마지막 것)도 pick(그 item)이다. */
+function openPickPop(anchor, { placeholder, model, pick, onClose = null }) {
   let q = '', active = 0, items = []
-  const ctx = () => { const dbp = dbPageOf(dbId), row = pageById(rowId), p = dbp && propById(dbp, propId); return dbp && row && p ? { dbp, row, p } : null }
-  const pick = (it) => {
-    if (!it) return
-    const x = ctx()
-    if (!x) return
-    const multi = x.p.type === 'multi_select'
-    commit(() => {
-      const y = ctx()
-      const o = it.create ? optionByName(y.p, it.create, true) : optOf(y.p, it.o.id)
-      if (!o) return
-      if (multi) { const cur = Array.isArray(propVal(y.row, y.p)) ? propVal(y.row, y.p) : []; setPropVal(y.row, y.p, cur.includes(o.id) ? cur.filter((k) => k !== o.id) : [...cur, o.id]) }
-      else setPropVal(y.row, y.p, propVal(y.row, y.p) === o.id ? null : o.id)
-    })
+  const choose = (item) => {
+    if (!item) return
+    const keep = pick(item)
     q = ''; active = 0
-    if (multi) rebuildPop(); else closePop()
+    if (keep) rebuildPop(); else closePop()
   }
-  openPop(anchor, () => {
-    const x = ctx()
-    if (!x) return null
-    const { p, row } = x, multi = p.type === 'multi_select'
-    const v = propVal(row, p), cur = multi ? (Array.isArray(v) ? v : []) : v ? [v] : []
-    const input = h('input', { type: 'text', class: 'oq', placeholder: tt('옵션 검색 또는 만들기'), value: q })
-    const curBox = h('div', { class: 'cur' }, cur.map((id) => optOf(p, id)).filter(Boolean).map((o) =>
-      h('span', { class: pillCls(o, p.type === 'status'), dataset: { c: o.color } }, o.name || ' ', h('b', { class: 'x', title: tt('빼기'), onmousedown: (e) => e.preventDefault(), onclick: () => pick({ o }) }, svgIcon('x')))))
+  return openPop(anchor, () => {
+    const m = model()
+    if (!m) return null
+    const input = h('input', { type: 'text', class: 'oq', placeholder, value: q })
+    const curBox = h('div', { class: 'cur' }, m.cur.map((c) =>
+      h('span', { class: c.cls || 'pill', dataset: { c: c.color } }, c.name || ' ', h('b', { class: 'x', title: tt('빼기'), onmousedown: (e) => e.preventDefault(), onclick: () => choose(c.item) }, svgIcon('x')))))
     const list = h('div', { class: 'olist' })
-    const paint = () => { // 입력칸은 그대로 두고 목록만 다시 그린다(한글 조합이 끊기지 않게)
-      const ql = q.trim().toLowerCase()
-      items = p.options.filter((o) => !ql || o.name.toLowerCase().includes(ql)).map((o) => ({ o }))
-      if (p.type === 'status') { const gi = (o) => Object.keys(STATUS_GROUPS).indexOf(statusGroup(o)); items.sort((a, b) => gi(a.o) - gi(b.o)) } // 할 일 → 진행 중 → 완료 순
-      if (q.trim() && !p.options.some((o) => o.name === q.trim())) items.push({ create: q.trim() })
+    const paint = () => {
+      items = m.items(q.trim())
       if (active >= items.length) active = Math.max(0, items.length - 1)
-      list.replaceChildren(...items.map((it, i) => h('div', { class: 'oi' + (i === active ? ' active' : ''), onmousedown: (e) => e.preventDefault(), onclick: () => pick(it), onmousemove: () => { if (active !== i) { active = i; for (const [k, el] of Array.from(list.children).entries()) el.classList.toggle('active', k === i) } } },
-        it.o ? [h('span', { class: pillCls(it.o, p.type === 'status'), dataset: { c: it.o.color } }, it.o.name || ' '), p.type === 'status' ? h('span', { class: 'faint og' }, STATUS_GROUPS[statusGroup(it.o)]) : null, cur.includes(it.o.id) ? h('span', { class: 'ck' }, svgIcon('check')) : null,
-          h('button', { class: 'oe', title: tt('옵션 편집'), onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); openOptionEdit(dbId, propId, it.o.id, e.currentTarget) } }, svgIcon('ellipsis'))]
-          : [h('span', { class: 'faint' }, tt('만들기') + ' '), h('span', { class: 'pill', dataset: { c: nextOptColor(p) } }, it.create)])))
-      if (!items.length) list.append(h('div', { class: 'faint pad' }, tt('옵션을 입력해 만드세요')))
+      list.replaceChildren(...items.map((it, i) => h('div', { class: 'oi' + (i === active ? ' active' : ''), onmousedown: (e) => e.preventDefault(), onclick: () => choose(it.item), onmousemove: () => { if (active !== i) { active = i; for (const [k, el] of Array.from(list.children).entries()) el.classList.toggle('active', k === i) } } }, it.row)))
+      if (!items.length) list.append(h('div', { class: 'faint pad' }, typeof m.empty === 'function' ? m.empty(q.trim()) : m.empty))
     }
     paint()
     input.addEventListener('input', () => { q = input.value; active = 0; paint() })
     input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) { active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; paint() } }
-      else if (e.key === 'Enter') { e.preventDefault(); pick(items[active]) }
-      else if (e.key === 'Backspace' && !input.value && cur.length && multi) { e.preventDefault(); pick({ o: optOf(p, cur[cur.length - 1]) }) }
+      else if (e.key === 'Enter') { e.preventDefault(); choose(items[active] && items[active].item) }
+      else if (e.key === 'Backspace' && !input.value && m.cur.length && m.multi) { e.preventDefault(); choose(m.cur[m.cur.length - 1].item) }
     })
-    return h('div', { class: 'opop' }, curBox, input, h('div', { class: 'sec' }, multi ? tt('옵션을 고르거나 만드세요 (여러 개)') : tt('옵션을 고르거나 만드세요')), list)
-  }, { focus: '.oq', cls: 'wide' })
+    return h('div', { class: 'opop' }, curBox, input, h('div', { class: 'sec' }, m.hint), list)
+  }, { focus: '.oq', cls: 'wide', onClose })
+}
+function openOptionPop(dbId, rowId, propId, anchor) {
+  const ctx = () => { const dbp = dbPageOf(dbId), row = pageById(rowId), p = dbp && propById(dbp, propId); return dbp && row && p ? { dbp, row, p } : null }
+  openPickPop(anchor, {
+    placeholder: tt('옵션 검색 또는 만들기'),
+    model: () => {
+      const x = ctx()
+      if (!x) return null
+      const { p, row } = x, multi = p.type === 'multi_select', status = p.type === 'status'
+      const v = propVal(row, p), cur = multi ? (Array.isArray(v) ? v : []) : v ? [v] : []
+      return {
+        multi, hint: multi ? tt('옵션을 고르거나 만드세요 (여러 개)') : tt('옵션을 고르거나 만드세요'), empty: tt('옵션을 입력해 만드세요'),
+        cur: cur.map((id) => optOf(p, id)).filter(Boolean).map((o) => ({ name: o.name, color: o.color, cls: pillCls(o, status), item: { o } })),
+        items: (q) => {
+          const ql = q.toLowerCase()
+          const out = p.options.filter((o) => !ql || o.name.toLowerCase().includes(ql)).map((o) => ({ o }))
+          if (status) { const gi = (o) => Object.keys(STATUS_GROUPS).indexOf(statusGroup(o)); out.sort((a, b) => gi(a.o) - gi(b.o)) } // 할 일 → 진행 중 → 완료 순
+          if (q && !p.options.some((o) => o.name === q)) out.push({ create: q })
+          return out.map((it) => ({ item: it, row: it.o
+            ? [h('span', { class: pillCls(it.o, status), dataset: { c: it.o.color } }, it.o.name || ' '), status ? h('span', { class: 'faint og' }, STATUS_GROUPS[statusGroup(it.o)]) : null, cur.includes(it.o.id) ? h('span', { class: 'ck' }, svgIcon('check')) : null,
+              h('button', { class: 'oe', title: tt('옵션 편집'), onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); openOptionEdit(dbId, propId, it.o.id, e.currentTarget) } }, svgIcon('ellipsis'))]
+            : [h('span', { class: 'faint' }, tt('만들기') + ' '), h('span', { class: 'pill', dataset: { c: nextOptColor(p) } }, it.create)] }))
+        },
+      }
+    },
+    pick: (it) => {
+      const x = ctx()
+      if (!x) return false
+      const multi = x.p.type === 'multi_select'
+      commit(() => {
+        const y = ctx()
+        const o = it.create ? optionByName(y.p, it.create, true) : optOf(y.p, it.o.id)
+        if (!o) return
+        if (multi) { const cur = Array.isArray(propVal(y.row, y.p)) ? propVal(y.row, y.p) : []; setPropVal(y.row, y.p, cur.includes(o.id) ? cur.filter((k) => k !== o.id) : [...cur, o.id]) }
+        else setPropVal(y.row, y.p, propVal(y.row, y.p) === o.id ? null : o.id)
+      })
+      return multi
+    },
+  })
 }
 /** 옵션 하나: 이름·색·삭제 */
 function openOptionEdit(dbId, propId, optId, anchor) {
@@ -484,6 +493,11 @@ function openPropMenu(dbId, propId, anchor, viewId) {
           })))
       }
     }
+    if (!viewId && p.type !== 'title') { // 행 페이지에서 연 메뉴: 페이지 레이아웃(고정 · 숨기기)
+      acts.append(h('label', { class: 'row rl-vis' }, h('span', { class: 'lb' }, tt('페이지에서')),
+        popSel([...ROW_VIS, ['pin', tt('제목 아래 고정')]], rowPropVis(dbp, propId), (v) => popCommit(() => rowLayoutSetVis(dbPageOf(dbId), propId, v)))),
+      popBtn(tt('▦ 레이아웃 사용자 지정…'), () => openRowLayout(dbId)))
+    }
     acts.append(popBtn(tt('← 왼쪽에 속성 삽입'), () => insertProp(dbId, propId, 0, viewId)), popBtn(tt('→ 오른쪽에 속성 삽입'), () => insertProp(dbId, propId, 1, viewId)))
     if (p.type !== 'title') {
       acts.append(popBtn(tt('⧉ 속성 복제'), () => { closePop(); dbCommit(() => duplicateProp(dbId, propId)) }),
@@ -582,38 +596,15 @@ function propExtraUI(dbId, propId) {
     out.push(line(tt('접두사'), pre), hint(tt('예: TASK → TASK-12. 번호는 행을 만들 때 하나씩 늘고, 복제하거나 CSV로 가져온 행도 새 번호를 받습니다.')))
   }
   if (p.type === 'button') {
-    const a = normAction(p.action)
-    const A = (fn) => popCommit(() => { const x = P(); if (!x) return; x.action = normAction(x.action); fn(x.action) })
+    const steps = normAction(p.action).steps
     const lab = h('input', { type: 'text', value: str(p.label), placeholder: p.name, 'aria-label': tt('버튼에 쓸 글자') })
     bindTextCommit(lab, () => str((P() || {}).label), (v) => { const x = P(); if (x) x.label = v.trim() })
-    out.push(line(tt('버튼 글자'), lab), line(tt('동작', null, 'button'), popSel(Object.entries(BUTTON_KINDS), a.kind, (k) => A((act) => { act.kind = k }))))
-    if (a.kind === 'url') {
-      const u = h('input', { type: 'text', value: a.url, placeholder: tt('https://… 또는 {{속성 이름}}'), 'aria-label': tt('열 URL') })
-      bindTextCommit(u, () => normAction((P() || {}).action).url, (v) => { const x = P(); if (x) { x.action = normAction(x.action); x.action.url = v.trim() } })
-      out.push(line('URL', u), hint(tt('{{속성 이름}}은 누른 행의 값으로 바뀝니다. 예: https://example.com/search?q={{이름}}')))
-    }
-    if (a.kind === 'set') {
-      const settable = dbp.db.props.filter((x) => BTN_SETTABLE.has(x.type))
-      const defVal = (t) => (OPTION_TYPES.has(t.type) ? (t.options[0] || {}).id || '' : t.type === 'checkbox' ? 'true' : t.type === 'date' ? 'today' : '')
-      const box = h('div', { class: 'bsets' }, h('div', { class: 'sec' }, tt('누르면 이 행의 값을 바꿉니다')))
-      a.sets.forEach((s, i) => {
-        const t = propById(dbp, s.prop)
-        const ps = popSel([...(t && BTN_SETTABLE.has(t.type) ? [] : [['', tt('— 속성 —')]]), ...settable.map((x) => [x.id, x.name, DB_TYPES[x.type].icon])], t ? s.prop : '',
-          (pid) => A((act) => { const nt = propById(D(), pid); if (nt && act.sets[i]) act.sets[i] = { prop: pid, value: defVal(nt) } }))
-        const setV = (v) => A((act) => { if (act.sets[i]) act.sets[i].value = v })
-        let vc = null
-        if (t && OPTION_TYPES.has(t.type)) vc = popSel([['', tt('— 옵션 —')], ...t.options.map((o) => [o.id, o.name || ' '])], s.value, setV)
-        else if (t && t.type === 'checkbox') vc = popSel(BTN_CHECK, BTN_CHECK.some(([k]) => k === s.value) ? s.value : 'true', setV)
-        else if (t && t.type === 'date') vc = popSel(BTN_DATE, BTN_DATE.some(([k]) => k === s.value) ? s.value : 'today', setV)
-        else if (t) {
-          vc = h('input', { type: 'text', class: 'fv', value: s.value, placeholder: t.type === 'number' ? tt('값 또는 +1') : tt('값'), 'aria-label': tt('바꿀 값') })
-          bindTextCommit(vc, () => (normAction((P() || {}).action).sets[i] || {}).value || '', (v) => { const x = P(); if (!x) return; x.action = normAction(x.action); if (x.action.sets[i]) x.action.sets[i].value = v })
-        }
-        box.append(h('div', { class: 'row frow' }, ps, vc, popBtn('×', () => A((act) => { act.sets.splice(i, 1) }), 'x')))
-      })
-      if (settable.length) box.append(popBtn(tt('+ 바꿀 속성 추가'), () => A((act) => { const used = new Set(act.sets.map((s) => s.prop)), t = settable.find((x) => !used.has(x.id) && x.type !== 'title') || settable[0]; act.sets.push({ prop: t.id, value: defVal(t) }) }), 'wide'))
-      out.push(box)
-    }
+    out.push(line(tt('버튼 글자'), lab))
+    const box = h('div', { class: 'bsets' }, h('div', { class: 'sec' }, tt('누르면 차례로 실행할 동작')))
+    if (!steps.length) box.append(h('div', { class: 'faint bstep' }, tt('아직 동작이 없습니다')))
+    steps.forEach((s, i) => box.append(h('div', { class: 'bstep', title: btnStepText(dbp, steps, s) }, h('span', { class: 'no' }, String(i + 1)), h('span', { class: 'tx' }, btnStepText(dbp, steps, s)))))
+    box.append(popBtn(tt('동작 편집…'), () => openDbButtonEditor(dbp.id, p.id), 'wide'))
+    out.push(box)
   }
   return out
 }
@@ -812,7 +803,8 @@ function deleteProp(dbId, propId) {
   hierDropProp(d, propId)
   d.db.props = d.db.props.filter((p) => p.id !== propId)
   for (const r of [...dbRows(d), ...dbTemplates(d)]) if (r.props) delete r.props[propId]
-  for (const x of d.db.props) if (x.type === 'button' && isObj(x.action) && Array.isArray(x.action.sets)) x.action.sets = x.action.sets.filter((s) => s.prop !== propId) // 버튼이 바꾸던 속성
+  rowLayoutDrop(d, propId) // 페이지 레이아웃(고정 · 섹션 · 숨기기)
+  btnDropProp(dbId, propId) // 버튼이 바꾸던 속성 · 조건
   dbCacheClear() // 이 속성을 쓰던 수식·롤업의 결과 유형이 바뀔 수 있다(dbViewFix가 새로 계산해 본다)
   for (const v of dbAllViews(d)) {
     if (v.cover === propId) delete v.cover
@@ -997,7 +989,8 @@ function openViewSettings(dbId, viewId, anchor, initialSection = '') {
       box.append(h('div', { class: 'sec vsettings-section' }, tt('데이터 소스 설정')),
         ...(S.pageId !== dbId ? [entry('source', 'database', tt('데이터베이스'), dbp.title, () => { closePop(); go(dbId) }, false)] : []), // 기본 append는 null을 "null" 글자로 넣는다
         entry('properties', 'list', labels.properties, '', () => select('properties', '.vsettings-back')),
-        entry('automation', 'zap', tt('자동화'), '', () => openAutomations(dbId, origin)))
+        entry('automation', 'zap', tt('자동화'), '', () => openAutomations(dbId, origin)),
+        entry('pagelayout', 'layout-template', tt('페이지 레이아웃'), '', () => openRowLayout(dbId)))
       hierSettingsRows(box, dbId, viewId, at) // 하위 항목 · 종속성
     }
     const acts = h('div', { class: 'acts' })

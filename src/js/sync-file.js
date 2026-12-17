@@ -19,6 +19,7 @@ const F = {
   conflict: null, error: null, savedAt: null, poll: 0,
   own: false, // 이은 곳이 이 페이지 자신의 파일인가(sync-connect.js의 isOwnBlock)
   prog: null, // 지금 쓰는 저장의 진행(sync-progress.js의 saveTracker) — 상태 표시가 보낸 비율 · 남은 시간을 보인다
+  load: null, // 이은 곳에서 바뀐 내용을 내려받는 진행(sync-progress.js의 loadTracker) — 상태 표시가 받은 비율 · 남은 시간을 보인다
 }
 const stampOf = (f) => (f ? (f.rev != null ? { r: f.rev, s: f.size } : { m: f.lastModified, s: f.size }) : null)
 const sameStamp = (a, f) => !!a && !!f && (a.r != null || f.rev != null ? a.r === f.rev : a.m === f.lastModified && a.s === f.size)
@@ -55,10 +56,12 @@ function renderStatus() {
       : byKind(F.handle, tt('클라우드와 충돌'), tt('서버와 충돌'), tt('디스크와 충돌'))
   }
   else if (F.error) { cls = 'bad'; text = F.error.name === 'NetworkError' ? tt('연결 끊김 · 다시 시도 중') : docTooBigErr(F.error) ? tt('문서가 너무 커서 저장하지 못함 · 눌러서 나누기') : tt('저장 실패 · 다시 시도 중') }
+  else if (!F.writing && F.load && F.load.shown) { cls = 'busy'; text = F.load.loadText() } // 다른 곳에서 바뀐 큰 문서를 받는 중
   else if (F.writing || dirty()) { cls = 'busy'; text = (F.writing && F.prog && F.prog.text()) || tt('저장 중…') }
-  else { cls = 'ok'; text = F.savedAt ? tt('저장됨 {time}', { time: F.savedAt.toLocaleTimeString(UI_LOCALE) }) : tt('저장됨') }
-  // 오래 걸리는 저장: 보낸 비율의 막대와 툴팁의 보낸 양 · 속도(sync-progress.js)
-  const prog = cls === 'busy' && F.writing && F.prog && F.prog.shown ? F.prog : null, frac = prog ? prog.frac() : -1
+  else { cls = 'ok'; text = F.savedAt ? tt('저장됨 {time}', { time: F.savedAt.toLocaleTimeString(UI_DATE_LOCALE) }) : tt('저장됨') }
+  // 오래 걸리는 저장 · 내려받기: 비율의 막대와 툴팁의 보낸(받은) 양 · 속도(sync-progress.js)
+  const busy = cls !== 'busy' ? null : F.writing ? F.prog : F.load
+  const prog = busy && busy.shown ? busy : null, frac = prog ? prog.frac() : -1
   ui.status.className = 'status edit-only ' + cls
   ui.status.title = (F.handle ? (F.handle.cloud && !window.offidiaMobile ? tt('편집 내용이 {name}에 실시간으로 저장됩니다. 이 HTML 파일에는 저장되지 않습니다.', { name: handleLabel(F.handle) })
     : tt('편집 내용이 {name}에 실시간으로 저장됩니다', { name: handleLabel(F.handle) }))

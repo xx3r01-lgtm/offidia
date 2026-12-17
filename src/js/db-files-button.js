@@ -42,6 +42,7 @@ function fileChip(f) {
 function showImage(src, name) {
   const back = h('div', { class: 'db-lightbox', 'data-transient': '', title: tt('눌러서 닫기'), onclick: () => back.remove() }, h('img', { src, alt: name, referrerpolicy: 'no-referrer' }))
   document.body.append(back)
+  return back
 }
 async function openFile(f) {
   const href = fileHref(f)
@@ -93,54 +94,4 @@ async function addFiles(dbId, rowId, propId, files) {
   rebuildPop()
 }
 
-// ---- 버튼 ----------------------------------------------------------------------------
-const BUTTON_KINDS = { set: tt('속성 값 바꾸기'), open: tt('행 페이지 열기'), url: tt('URL 열기') }
-const BTN_SETTABLE = new Set(['title', 'text', 'number', 'select', 'status', 'multi_select', 'date', 'checkbox', 'url', 'email', 'phone'])
-const BTN_CHECK = [['true', tt('체크')], ['false', tt('체크 해제')], ['toggle', tt('반대로')]]
-const BTN_DATE = [['today', tt('오늘')], ['now', tt('지금 (시간 포함)')], ['clear', tt('지우기')]]
-function buttonSetLabel(dbp, s) {
-  const t = propById(dbp, s.prop)
-  if (!t) return ''
-  const v = OPTION_TYPES.has(t.type) ? (optOf(t, s.value) || {}).name || '' : t.type === 'checkbox' ? (BTN_CHECK.find(([k]) => k === s.value) || BTN_CHECK[0])[1]
-    : t.type === 'date' ? (BTN_DATE.find(([k]) => k === s.value) || BTN_DATE[0])[1] : s.value
-  return `${t.name} → ${v}`
-}
-function buttonHint(p, dbp) {
-  const a = normAction(p.action)
-  if (a.kind === 'open') return tt('행 페이지 열기')
-  if (a.kind === 'url') return tt('URL 열기: {url}', { url: a.url })
-  return dbp && a.sets.length ? a.sets.map((s) => buttonSetLabel(dbp, s)).filter(Boolean).join('\n') : tt('동작이 없습니다 — 속성 메뉴에서 정하세요')
-}
-function applyButtonSet(row, t, value) {
-  switch (t.type) {
-    case 'checkbox': setPropVal(row, t, value === 'toggle' ? !propVal(row, t) : value !== 'false'); break
-    case 'date': { const now = new Date(); setPropVal(row, t, value === 'clear' ? null : value === 'now' ? dateStr(now, true) : DATE_RE.test(value) ? value : ymd(now)); break }
-    case 'number': { // "5"는 그 값으로, "+1"·"-1"은 더하고 빼기, "=-1"은 음수로 정하기
-      const s = value.trim(), m = /^([+-])\s*(.+)$/.exec(s), n = parseNum(m ? m[2] : s.replace(/^=/, ''))
-      if (n == null) { if (!s) setPropVal(row, t, null); break }
-      setPropVal(row, t, m ? +((Number(propVal(row, t)) || 0) + (m[1] === '-' ? -n : n)).toFixed(10) : s.startsWith('=-') ? -Math.abs(n) : n)
-      break
-    }
-    case 'select': case 'status': setPropVal(row, t, optOf(t, value) ? value : null); break
-    case 'multi_select': { const cur = Array.isArray(propVal(row, t)) ? propVal(row, t) : []; if (optOf(t, value) && !cur.includes(value)) setPropVal(row, t, [...cur, value]); break }
-    default: setPropVal(row, t, value)
-  }
-}
-function runDbButton(dbId, rowId, propId) {
-  const dbp = dbPageOf(dbId), row = pageById(rowId), p = dbp && propById(dbp, propId)
-  if (!row || !p || p.type !== 'button') return
-  const a = normAction(p.action)
-  if (a.kind === 'open') { if (S.pageId === rowId) go(rowId); else openRow(rowId, { dbId, viewId: '' }); return } // 보기의 "페이지 열기" 기본(옆 창)으로
-  if (a.kind === 'url') { // {{속성 이름}}은 이 행의 값으로 바뀐다
-    const whole = /^\s*\{\{[^{}]+\}\}\s*$/.test(a.url)
-    const url = safeHref(a.url.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => { const x = dbp.db.props.find((q) => q.name === name); return x ? (whole ? valText(row, x) : encodeURIComponent(valText(row, x))) : m }))
-    if (!url || /[{}]/.test(url)) { toast(tt('열 수 있는 URL이 아닙니다. 속성 메뉴에서 버튼의 URL을 확인하세요.')); return }
-    window.open(url, '_blank', 'noopener')
-    return
-  }
-  if (S.mode !== 'edit') { toast(tt('값을 바꾸는 버튼은 편집 모드에서 쓸 수 있습니다')); return }
-  if (rowId === S.pageId && pageLocked()) { toast(tt('잠긴 페이지입니다. 값을 바꾸려면 잠금을 해제하세요')); return }
-  if (!a.sets.length) { toast(tt('버튼 동작이 비어 있습니다. 속성 메뉴에서 정하세요.')); return }
-  dbCommit(() => { for (const s of a.sets) { const t = propById(dbp, s.prop); if (t && BTN_SETTABLE.has(t.type)) applyButtonSet(row, t, s.value) } })
-}
-
+// ---- 버튼: db-button-steps.js ----------------------------------------------------------------

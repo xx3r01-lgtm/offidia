@@ -341,6 +341,7 @@ function onPaste(e) {
   const key = el.dataset.edit
   const b = blockById(key.split(':')[0])
   if (key === 'title' || key.includes(':') || (b && b.type === 'code')) {
+    if (b && b.type === 'table' && tblPasteIntoCell(dt, b, key)) return // 여러 칸(표 · 탭으로 나눈 글): 이 칸부터 채운다
     const files = imageFiles(dt)
     if (files.length && key !== 'title') { insertImages(files, key.split(':')[0]); return }
     const text = dt.getData('text/plain')

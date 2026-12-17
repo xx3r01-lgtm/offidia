@@ -39,9 +39,10 @@ const davMaybe = () => davEligible() && (DAV.state === 'yes' || DAV.state === 'a
 
 /** 이 페이지 주소로 요청한다. 브라우저의 인증 정보는 기본으로 싣는다(same-origin). 본문까지 읽어 돌려준다. 연결 실패는 NetworkError.
  *  progress: 올리기에서 보낸 바이트를 progress(loaded, total)로 알린다(저장 진행 — sync-progress.js의 xhrSend, 시간 제한은 마지막 진행부터).
- *  다른 출처의 주소(target)는 넘겨주기(redirect)를 막아야 해서 그대로 fetch로 보낸다: 진행은 모른다고 알린다(progress(0, 0)) */
+ *  다른 출처의 주소(target)는 넘겨주기(redirect)를 막아야 해서 그대로 fetch로 보낸다: 진행은 모른다고 알린다(progress(0, 0)).
+ *  내려받기(본문이 없는 요청)에서는 받은 바이트를 알리고 시간 제한을 마지막 조각부터 잰다(readBody. size: 미리 아는 크기) */
 async function davFetch(method, opt = {}, target) {
-  const { timeout = DAV_TIMEOUT, credentials = 'same-origin', headers, body, as, progress } = opt
+  const { timeout = DAV_TIMEOUT, credentials = 'same-origin', headers, body, as, progress, size } = opt
   if (progress && body != null) {
     if (!target) {
       try { return await xhrSend(davUrl(), { method, headers, body, timeout, progress }) } catch (e) {
@@ -50,14 +51,18 @@ async function davFetch(method, opt = {}, target) {
     }
     progress(0, 0)
   }
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeout)
+  const ctl = new AbortController()
+  let timer = 0
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), timeout) }
+  arm()
   try {
     // GET은 다시 확인만 하고(no-cache) 브라우저 캐시의 같은 버전을 쓴다: 방금 연 페이지라면 304로 내려받지 않고 끝난다
     const requestHeaders = target?.authorization ? { ...headers, Authorization: target.authorization } : headers
     const r = await fetch(target?.url || davUrl(), { method, headers: requestHeaders, body,
       credentials: target ? 'omit' : credentials, redirect: target ? 'error' : 'follow',
       cache: method === 'GET' ? 'no-cache' : 'no-store', signal: ctl.signal })
-    return { status: r.status, ok: r.ok, headers: r.headers, body: as === 'blob' && r.ok ? await r.blob() : await r.text() }
+    return { status: r.status, ok: r.ok, headers: r.headers, body: r.ok && progress ? await readBody(r, { as, total: size, progress, alive: arm })
+      : as === 'blob' && r.ok ? await r.blob() : await r.text() }
   } catch (e) {
     throw cloudError('NetworkError', e && e.name === 'AbortError' ? tt('서버가 응답하지 않습니다(시간 초과)') : tt('서버에 연결할 수 없습니다(네트워크를 확인하세요)'))
   } finally { clearTimeout(timer) }
@@ -89,8 +94,9 @@ function davCheck(res, what) {
   throw new Error(tt('서버 {what} 실패: HTTP {status}', { what, status: s }))
 }
 async function davStat(target) { return davMeta(davCheck(await davFetch('HEAD', {}, target), tt('파일 정보', null, 'op')).headers, target) }
-async function davRead(target, as) {
-  const res = davCheck(await davFetch('GET', { timeout: DAV_UPLOAD_TIMEOUT, as }, target), tt('내려받기', null, 'op'))
+/** onProgress(got, total): 받은 바이트(내려받기 진행). size: 미리 아는 크기(HEAD) */
+async function davRead(target, as, onProgress, size) {
+  const res = davCheck(await davFetch('GET', { timeout: DAV_UPLOAD_TIMEOUT, as, progress: onProgress, size }, target), tt('내려받기', null, 'op'))
   return { text: res.body, ...davMeta(res.headers, target), size: utf8Len(res.body) }
 }
 /** 마지막으로 본 버전(rev)일 때만 쓴다. 그 사이 바뀌었으면 ConflictError. 돌려주는 값: 새 파일 정보. onProgress(sent, total): 올린 바이트 */
@@ -151,7 +157,11 @@ function davHandle(target, initial) {
       initial = null
       const m = cached || await davStat(target)
       const read = async (as) => {
-        const r = cached || await davRead(target, as)
+        let r = cached
+        if (!r) { // 받는 동안 받은 비율 · 남은 시간을 보인다(상태 표시 · 알림 — sync-progress.js의 loadTracker)
+          const prog = loadTracker(hd, m.size)
+          try { r = await davRead(target, as, (got, total) => prog.progress(got, total), m.size) } finally { prog.stop() }
+        }
         file.rev = r.rev; file.size = r.size; file.lastModified = r.modified
         if (!cached) return r.text
         return as === 'blob' ? cached.text : cached.text.text()

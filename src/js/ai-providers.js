@@ -201,8 +201,8 @@ async function aiVerify(id, key, base = '') {
 //  1. 써 본 결과: 채팅에서 tools를 받아 주었는지 · 거절했는지, 설정의 "직접 확인"(도구를 붙인 짧은 요청 한 번) — 이 브라우저에 기억한다
 //  2. OpenRouter 모델 목록의 supported_parameters('tools'), 로컬 서버가 알려 주는 능력(Ollama /api/show · LM Studio /api/v0/models)
 //  3. OpenAI 목록에는 능력이 없어 모델 이름으로 짐작한다(확실한 것만. 나머지는 모름 → 직접 확인)
-// 받은 모델 목록(비밀 아님): { openai: { at, ids }, openrouter: { at, ids, notools }, local: { at, base, ids, tools, notools, nochat } }
-// (로컬은 그 주소의 목록일 때만 쓴다. tools · notools · nochat에 없는 모델은 모름)
+// 받은 모델 목록(비밀 아님): { openai: { at, ids }, openrouter: { at, ids, notools, noimage }, local: { at, base, ids, tools, notools, nochat, vision, noimage } }
+// (로컬은 그 주소의 목록일 때만 쓴다. tools · notools · nochat, vision · noimage에 없는 모델은 모름)
 const AI_MODELS_KEY = 'offidia:ai-models'
 const AI_TOOLS_KEY = 'offidia:ai-tool-support' // { 'openai:gpt-x': 1 도구 씀 | 0 못 씀 | -1 채팅 모델이 아님 } 써 보고 안 것
 const AI_MODELS_TTL = 7 * 864e5 // 목록이 이보다 오래되었으면 설정을 열 때 다시 받는다
@@ -219,13 +219,14 @@ const AI_TOOLS_UI = {
 }
 const AI_TOOLS_FROM = { tried: tt('써 보고 확인함'), list: tt('프로바이더의 모델 정보'), name: tt('모델 이름으로 짐작') }
 
-/** 받아 둔 모델 목록 { at, base, ids, tools, notools, nochat } | null. 로컬은 base를 주면 그 주소의 목록만 */
+/** 받아 둔 모델 목록 { at, base, ids, tools, notools, nochat, vision, noimage } | null. 로컬은 base를 주면 그 주소의 목록만 */
 function aiModelCache(id, base = '') {
   const all = lsGet(AI_MODELS_KEY, null), v = isObj(all) && isObj(all[id]) ? all[id] : null
   if (!v || !Array.isArray(v.ids)) return null
   if (base && aiIsLocal(id) && v.base !== base) return null
   const strs = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x) : [])
-  return { at: Number(v.at) || 0, base: str(v.base), ids: strs(v.ids), tools: strs(v.tools), notools: strs(v.notools), nochat: strs(v.nochat) }
+  return { at: Number(v.at) || 0, base: str(v.base), ids: strs(v.ids), tools: strs(v.tools), notools: strs(v.notools), nochat: strs(v.nochat),
+    vision: strs(v.vision), noimage: strs(v.noimage) }
 }
 /** 모델 목록을 받아 둔다 → { ok, status, data, ids }. OpenAI는 키가 있어야 하고, OpenRouter 목록은 키 없이 받는다.
  *  로컬은 base(서버 주소)로, 키가 있을 때만 보낸다 */
@@ -239,15 +240,17 @@ async function aiFetchModels(id, key, base = '') {
   // OpenRouter는 모델마다 받는 매개변수를 알려 준다(없으면 모른다고 보고 도구를 쓴다고 두지 않는다)
   const caps = id === 'openrouter' ? { notools: list.filter((m) => !Array.isArray(m.supported_parameters) || !m.supported_parameters.includes('tools')).map((m) => m.id).sort() }
     : local ? await aiLocalCaps(base, key, ids) : {}
+  // 받는 입력의 종류(architecture.input_modalities)를 알려 주는 모델 중 이미지를 받지 않는 것(OpenRouter). 로컬은 aiLocalCaps가 서버에 물어 채운다
+  if (!local) caps.noimage = list.filter((m) => isObj(m.architecture) && Array.isArray(m.architecture.input_modalities) && !m.architecture.input_modalities.includes('image')).map((m) => m.id).sort()
   const all = lsGet(AI_MODELS_KEY, null)
   const keep = Object.fromEntries(Object.entries(caps).filter(([, v]) => v.length))
   lsSet(AI_MODELS_KEY, { ...(isObj(all) ? all : null), [id]: { at: Date.now(), ...(local ? { base } : null), ids, ...keep } })
   return { ...res, ids }
 }
-/** 로컬 서버가 알려 주는 모델 능력 → { tools, notools, nochat }. Ollama는 모델마다 /api/show의 capabilities,
+/** 로컬 서버가 알려 주는 모델 능력 → { tools, notools, nochat, vision, noimage }. Ollama는 모델마다 /api/show의 capabilities,
  *  LM Studio는 /api/v0/models 한 번(type · capabilities). 다른 서버이거나 알 수 없으면 빈 목록(모름 → 직접 확인) */
 async function aiLocalCaps(base, key, ids) {
-  const root = base.replace(/\/v1$/, ''), out = { tools: [], notools: [], nochat: [] }
+  const root = base.replace(/\/v1$/, ''), out = { tools: [], notools: [], nochat: [], vision: [], noimage: [] }
   if (root === base || !ids.length) return out
   const get = (path) => aiFetchJson(root + path, { headers: aiHeaders({ key }, false) }).catch(() => ({ ok: false, data: null }))
   const ver = await get('/api/version') // Ollama만 답한다
@@ -259,6 +262,7 @@ async function aiLocalCaps(base, key, ids) {
       const c = caps[i]
       if (!c) return
       out[c.includes('tools') ? 'tools' : c.includes('completion') ? 'notools' : 'nochat'].push(m) // completion이 없으면 임베딩 모델
+      if (c.includes('completion')) out[c.includes('vision') ? 'vision' : 'noimage'].push(m) // 이미지를 읽는 모델은 vision
     })
     return out
   }
@@ -267,6 +271,7 @@ async function aiLocalCaps(base, key, ids) {
     if (!isObj(m) || typeof m.id !== 'string' || !ids.includes(m.id)) continue
     if (m.type === 'embeddings') out.nochat.push(m.id)
     else if (Array.isArray(m.capabilities) && m.capabilities.includes('tool_use')) out.tools.push(m.id)
+    if (m.type === 'vlm') out.vision.push(m.id); else if (m.type === 'llm') out.noimage.push(m.id) // vlm: 이미지를 읽는 모델
   }
   return out
 }
@@ -316,6 +321,48 @@ function aiLearnTools(id, model, tools) {
   if (keys.length > 200) for (const x of keys.slice(0, keys.length - 200)) delete next[x] // 오래된 것부터 덜어 낸다
   lsSet(AI_TOOLS_KEY, next)
 }
+// ---- 모델이 이미지를 읽는지 ----
+// 첨부 · view_images가 쓴다. 못 읽는 줄 알면 이미지를 글 표시로 바꿔 보내고 view_images를 주지 않는다. 아는 길은 차례로:
+//  써 본 결과(이미지를 받아 주었는지 · 오류로 거절했는지) → OpenRouter 목록의 input_modalities · 로컬 서버가 알려 주는 능력
+//  (Ollama capabilities의 vision · LM Studio type vlm) → OpenAI 모델 이름(확실한 것만)
+const AI_VISION_KEY = 'offidia:ai-vision' // { 'openai:gpt-x': 1 읽음 | 0 못 읽음 }
+// 이미지를 못 읽는 모델이 돌려주는 오류(이미지를 보냈을 때만 본다). 그림 자체가 잘못되었다는 오류(형식 · 크기)는 넣지 않는다
+const AI_NOIMAGE_RE = /no endpoints found that support image|image_url is only supported by certain models|invalid value:?\s*['"]?input_image|image inputs? (is |are )?not supported|\b(does not|doesn't|do not|cannot|can't) (support|accept|process|handle) (images?|image inputs?|image content|vision)\b|\b(images?|vision) (is |are )?(not supported|unsupported)\b|not a (vision|multimodal) model|only (supports|accepts) text( input)?\b/i
+/** OpenAI 모델 이름으로 짐작 → 'yes' | 'no' | ''(모름) */
+function aiGuessVisionOpenAi(model) {
+  const m = model.toLowerCase().replace(/^ft:/, '').split(':')[0]
+  if (/^gpt-3\.5|^gpt-4(-0314|-0613|-32k\S*|-1106-preview|-0125-preview|-turbo-preview)?$|^o1-(mini|preview)|^o3-mini|^gpt-oss|audio|realtime|transcribe|tts|embedding|moderation|^davinci|^babbage|instruct/.test(m)) return 'no'
+  return /^(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-4-turbo|gpt-5|chatgpt-4o|o1|o3|o4)/.test(m) ? 'yes' : ''
+}
+/** 모델이 이미지를 읽는지 → 'yes' | 'no' | ''(모름) */
+function aiVisionSupport(id, model) {
+  model = str(model).trim()
+  if (!model || !AI_PROVIDERS[id]) return ''
+  const tried = lsGet(AI_VISION_KEY, null), v = isObj(tried) ? tried[id + ':' + model] : undefined
+  if (v === 1 || v === 0) return v ? 'yes' : 'no'
+  if (id === 'openrouter') {
+    const c = aiModelCache(id)
+    if (c) for (const m of [model, model.replace(/:[^/]*$/, '')]) if (c.ids.includes(m)) return c.noimage.includes(m) ? 'no' : ''
+    return ''
+  }
+  if (aiIsLocal(id)) {
+    const c = aiModelCache(id)
+    // Ollama는 태그 없이 부르면 ':latest'. 서버가 알려 주지 않은 모델은 이름으로 짐작한다(gpt-oss처럼 이름이 같은 모델)
+    if (c) for (const m of [model, model + ':latest']) { if (c.vision.includes(m)) return 'yes'; if (c.noimage.includes(m)) return 'no' }
+  }
+  return aiGuessVisionOpenAi(model)
+}
+/** 써 보고 안 것을 기억한다. v: 'yes' | 'no' */
+function aiLearnVision(id, model, v) {
+  const k = id + ':' + str(model).trim(), n = v === 'yes' ? 1 : v === 'no' ? 0 : null
+  const all = lsGet(AI_VISION_KEY, null), next = isObj(all) ? { ...all } : {}
+  if (n == null || next[k] === n) return
+  next[k] = n
+  const keys = Object.keys(next)
+  if (keys.length > 200) for (const x of keys.slice(0, keys.length - 200)) delete next[x]
+  lsSet(AI_VISION_KEY, next)
+}
+
 /** 도구를 붙인 짧은 요청을 한 번 보내 모델이 도구를 받는지 본다 → { tools: 'yes'|'no'|'nochat'|'', msg }.
  *  채팅과 같은 길로 보낸다(OpenAI는 Responses API, 받지 않는 모델이면 Chat Completions).
  *  받아 주면(200) 곧바로 끊는다(스트림이라 답을 기다리지 않는다). 결과는 aiLearnTools로 기억한다 */

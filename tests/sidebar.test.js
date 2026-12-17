@@ -148,7 +148,8 @@ const errs = []
   // view-mode context menu
   await ev(() => offidia.setMode('view'))
   await page.click('.tree .tnode[data-id="p-demo"]', { button: 'right' })
-  ok(await ev(() => document.querySelectorAll('.menu .item').length) === 2, 'view-mode context menu has 2 items')
+  const viewItems = await ev(() => [...document.querySelectorAll('.menu .item .lb')].map((n) => n.firstChild.textContent))
+  ok(viewItems.join('|') === '링크 복사|새 탭에서 열기|내보내기…', 'view-mode context menu: link · new tab · export', viewItems)
   await page.keyboard.press('Escape')
   for (const selector of ['.tree .tnode[data-id="p-demo"]', '.side-top .tnode[data-fav]', '.side-top .tnode:not([data-fav])']) {
     const row = page.locator(selector).first()

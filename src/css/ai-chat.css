@@ -137,6 +137,25 @@ body.ai-open .ai-fab{display:none}
 .ai-add{display:inline-flex;align-items:center;gap:4px;height:24px;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:0 6px;font:inherit;font-size:12.5px;cursor:pointer}
 .ai-add:hover{background:var(--hover);color:var(--fg)}
 .ai-add .icn{width:13px;height:13px}
+/* 첨부 이미지(ai-images.js): 입력칸 위의 작은 보기, 보낸 메시지의 그림 */
+.ai-atts{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 0}
+.ai-atts[hidden]{display:none}
+.ai-att{position:relative;display:inline-grid;place-items:center;width:56px;height:56px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--side);flex:none}
+.ai-att img{width:100%;height:100%;object-fit:cover;cursor:zoom-in;display:block}
+.ai-att>.icn{width:20px;height:20px;color:var(--faint)}
+.ai-att.missing{border-style:dashed}
+.ai-att .ai-x{position:absolute;top:2px;right:2px;margin:0;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;opacity:0;transition:opacity .12s}
+.ai-att:hover .ai-x,.ai-att .ai-x:focus-visible{opacity:1}
+.ai-att .ai-x:hover{background:rgba(0,0,0,.8);color:#fff}
+@media (hover:none){.ai-att .ai-x{opacity:1}}
+.ai-uimgs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:85%}
+.ai-uimgs .ai-att{width:auto;height:auto;max-width:180px;max-height:140px}
+.ai-uimgs .ai-att img{width:auto;height:auto;max-width:180px;max-height:140px;object-fit:contain}
+.ai-uimgs .ai-att.missing{width:56px;height:56px}
+.ai-attach{width:28px;height:28px}
+.ai-attach .icn{width:16px;height:16px}
+.ai-attach.warn{color:var(--warn)}
+.ai-panel.ai-dropping .ai-compose{border-color:var(--accent);border-style:dashed;box-shadow:0 0 0 3px var(--sel)}
 .ai-input{display:block;width:100%;box-sizing:border-box;resize:none;border:0;outline:none;background:none;color:var(--fg);font:inherit;font-size:14px;line-height:1.5;padding:4px 2px;max-height:200px;overflow:auto}
 .ai-input::placeholder{color:var(--faint)}
 .ai-cbar{display:flex;align-items:center;gap:6px}

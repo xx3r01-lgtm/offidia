@@ -36,7 +36,7 @@ const cmKind = (t) => (t.inline ? 'inline' : t.block ? 'block' : 'page')
 const cmFind = (page, tid) => (page && Array.isArray(page.comments) ? page.comments.find((t) => t.id === tid) : null) || null
 function cmTime(iso) {
   const d = new Date(iso)
-  return iso && !isNaN(d) ? d.toLocaleString(UI_LOCALE, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return iso && !isNaN(d) ? d.toLocaleString(UI_DATE_LOCALE, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
 }
 /** 글 안의 댓글 표시: 스레드 id → 그 표시가 있는 첫 블록 id */
 function cmMarks(page) {

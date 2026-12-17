@@ -39,6 +39,7 @@ function paintBlockSel() {
   if (!ui.blocks) return
   const on = selCovered()
   for (const row of blockRows()) row.classList.toggle('bsel', on.has(row.dataset.id))
+  paintTblSel() // 블록을 다시 그린 뒤 단순 표의 고른 칸
   syncUiUpdate()
 }
 function focusSink() {
@@ -70,6 +71,7 @@ function selectBlocks(ids, { anchor, focus, keepFocus = false, scroll = true } =
   ids = ids.filter((id) => blockById(id))
   if (!ids.length) return clearBlockSel()
   endRun(); closeSlash(); hideFmt()
+  tselClear()
   BS.ids = ids
   BS.anchor = anchor && blockById(anchor) ? anchor : ids[0]
   BS.focus = focus && blockById(focus) ? focus : ids[ids.length - 1]
@@ -232,13 +234,15 @@ function onScrollerMouseDown(e) {
   const ed = editableOf(t)
   if (ed && ui.page.contains(ed)) {
     const row = ed.closest('.blk'), id = row ? row.dataset.id : null
+    const cell = id && tblCellOf(ed) // 단순 표의 칸: 다른 칸까지 끌거나 Shift+클릭하면 칸 범위 선택
     if (e.shiftKey && id) {
+      if (cell && !BS.ids.length && tselShiftClick(e, id, cell)) return
       const c = !BS.ids.length && captureCaret()
       const from = BS.ids.length ? BS.anchor : c && c.key !== 'title' ? c.key.split(':')[0] : null
       if (from && from !== id && rowEl(from)) { e.preventDefault(); selectRange(from, id); return }
     }
     if (BS.ids.length) clearBlockSel()
-    if (id) watchTextDrag(id)
+    if (id) watchTextDrag(id, cell)
     return
   }
   if (t.closest('.db,.db-props')) {
@@ -248,11 +252,26 @@ function onScrollerMouseDown(e) {
   }
   if (rubberOk(t)) startRubber(e)
 }
-/** DB 안에서 사각형 선택을 시작해도 되는 빈 곳 */
+/** DB 안에서 사각형 선택을 시작해도 되는 곳.
+ *  표: 빈 곳(표 줄의 오른쪽 빈자리, 체크박스 칸, 보기 바탕)만 — 칸에서 끌면 칸 범위 선택이다(db-cellsel.js).
+ *  그 밖의 보기(보드·갤러리·목록·피드·캘린더·타임라인)는 노션처럼 단추·입력·링크가 아니면 어디서나: 날짜 칸, 열 머리, 카드 사이,
+ *  옮길 수 없는 항목(그룹 없는 목록·갤러리, 피드 카드) 위. 끌어서 옮기는 항목(보드 카드·일정·막대·그룹 안 항목)은
+ *  그 끌기가 pointerdown에서 먼저 받아 여기까지 오지 않는다. */
 const DB_RUBBER = '.db-body:not(.db-form, .db-chart), .db-tr[data-row], .db-gut:not(.db-rh), .db-col'
+const DB_RUBBER_VIEWS = '.db-board, .db-gallery, .db-gallery-g, .db-list, .db-feed, .db-calbox, .db-tl'
+const DB_RUBBER_NOT = 'button, a[href], input, select, textarea, label, [contenteditable="true"], .tl-side, .tl-dot, .tl-dep'
 function dbRubberOk(t) {
   const root = t.closest('.db')
-  return !!root && ui.page.contains(root) && t.matches(DB_RUBBER) && !t.closest('.db-props')
+  if (!root || !ui.page.contains(root) || t.closest('.db-props')) return false
+  if (t.matches(DB_RUBBER)) return true
+  const body = t.closest('.db-body')
+  return !!body && body.parentElement === root && body.matches(DB_RUBBER_VIEWS) && !t.closest(DB_RUBBER_NOT)
+}
+/** 표가 아닌 보기의 빈 곳(항목이 아닌 곳)을 눌렀다 뗐는가 — 노션처럼 고른 행을 푼다 */
+function dbEmptyClick(t, e) {
+  const body = t.closest('.db-body')
+  return !!body && body.matches(DB_RUBBER_VIEWS) && !(e.ctrlKey || e.metaKey || e.shiftKey)
+    && !t.closest('.db-card, .db-gcard, .db-li, .db-fcard, .ev, .tl-barx, ' + DB_RUBBER_NOT)
 }
 /** 사각형이 행을 고를 DB: 전체 페이지 DB는 언제나, 인라인 DB는 그 안에서 시작했거나 본문 칸 바깥 여백에서 행 높이에 맞춰 시작했을 때. */
 function rubberDbRoot(e) {
@@ -281,11 +300,33 @@ function blockToggleClickId(e) {
 }
 const NO_RUBBER = 'input,button,a,select,textarea,summary,[contenteditable],figure,img,.c-icon,.lang,.page-icon,.page-tools,.add-hint,.db,.db-props,.backlinks,[data-norubber]'
 function rubberOk(t) { return t.nodeType === 1 && ui.scroller.contains(t) && !t.closest(NO_RUBBER) }
-/** 블록 안에서 시작한 글자 선택이 다른 블록에 닿으면 블록 선택으로 바꾼다(편집 영역은 블록마다 따로라서). */
-function watchTextDrag(id) {
-  let active = false, lastY = 0, lastX = null
+/** 블록 안에서 시작한 글자 선택이 다른 블록에 닿으면 블록 선택으로 바꾼다(편집 영역은 블록마다 따로라서).
+ *  cell: 단순 표의 칸에서 시작했으면 그 칸. 같은 표의 다른 칸에 닿으면 칸 범위 선택이 되고, 표 밖의 블록에 닿으면 블록 선택. */
+function watchTextDrag(id, cell = null) {
+  let active = false, cells = false, lastY = 0, lastX = null
+  const table = cell && cell.closest('table'), at = cell && tblCellPos(cell)
   const update = () => {
     const row = rowNear(lastY, lastX)
+    if (table && !active) {
+      const over = table.isConnected && tblCellAt(lastX, lastY, table)
+      if (over) {
+        const to = tblCellPos(over)
+        if (!cells && to[0] === at[0] && to[1] === at[1]) return
+        if (!cells) {
+          cells = true
+          document.body.classList.add('tbl-cell-dragging')
+          hideGutter(); closeMenu()
+          const a = document.activeElement
+          if (a && cell.contains(a)) a.blur() // 누를 때 잡힌 캐럿을 치운다
+        }
+        const s = getSelection()
+        if (s.rangeCount) s.removeAllRanges()
+        if (!tselOn() || TSEL.id !== id || TSEL.focus[0] !== to[0] || TSEL.focus[1] !== to[1]) tselSet(id, at, to, { sinkFocus: false })
+        return
+      }
+      if (row && row.dataset.id === id) return // 표 둘레(손잡이 · 빈 여백): 지금 고른 것을 그대로 둔다
+      if (cells) { cells = false; document.body.classList.remove('tbl-cell-dragging'); tselClear() }
+    }
     if (!active) {
       if (!row || row.dataset.id === id) return
       active = true
@@ -301,12 +342,20 @@ function watchTextDrag(id) {
     lastY = ev.clientY
     lastX = ev.clientX
     update()
-    if (active) autoScrollAt(lastY, update)
+    if (active || cells) autoScrollAt(lastY, update)
   }
   const stop = () => {
     window.removeEventListener('mousemove', move)
     window.removeEventListener('mouseup', stop)
     stopAutoScroll()
+    if (cells) {
+      document.body.classList.remove('tbl-cell-dragging')
+      if (tselOn()) tselSet(TSEL.id, TSEL.anchor, TSEL.focus) // 키·복사를 받게(끄는 동안 미뤄 둔 DB 행 선택도 푼다)
+      const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault() }
+      window.addEventListener('click', swallow, true)
+      setTimeout(() => window.removeEventListener('click', swallow, true), 0)
+      return
+    }
     if (!active) return
     document.body.classList.remove('sel-dragging')
     if (BS.ids.length) focusSink()
@@ -370,9 +419,9 @@ function startRubber(e) {
     window.removeEventListener('mousemove', move)
     window.removeEventListener('mouseup', up)
     stopAutoScroll()
-    if (!box) { // 끌지 않고 뗐다: 고른 것을 푼다(DB 안 빈자리 — 체크박스 옆 등 — 를 누른 것이면 고른 행은 둔다)
+    if (!box) { // 끌지 않고 뗐다: 고른 것을 푼다(표 안 빈자리 — 체크박스 옆 등 — 를 누른 것이면 고른 행은 둔다. 다른 보기의 빈 곳은 푼다)
       if (had) clearBlockSel()
-      if (!e.target.closest('.db')) clearRowSel()
+      if (!e.target.closest('.db') || dbEmptyClick(e.target, e)) clearRowSel()
       cselClear()
       return
     }

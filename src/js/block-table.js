@@ -90,6 +90,7 @@ function tblControls(b, wrap, table) {
   table.addEventListener('contextmenu', (e) => {
     const td = cellOf(e)
     if (!td) return
+    if (tselContextMenu(e, id, td)) return // 고른 칸 여럿: 그 칸들의 메뉴
     e.preventDefault()
     openTblMenu(id, 'cell', +td.dataset.r, +td.dataset.c, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
   })
@@ -341,6 +342,7 @@ function tblKeydown(e, el, b, key) {
       return
     }
     case 'ArrowUp': case 'ArrowDown': {
+      if (e.shiftKey && !e.altKey && tselArrowFromCell(e, el, b, r, c)) return // 글의 처음·끝에서 Shift: 칸 범위 선택
       if (e.shiftKey || e.altKey) return
       const up = e.key === 'ArrowUp'
       if (!onEdgeLine(el, up ? -1 : 1)) return
@@ -351,7 +353,9 @@ function tblKeydown(e, el, b, key) {
       focusAtX(t, cr ? cr.left : null, up)
       return
     }
-    case 'ArrowLeft': case 'ArrowRight': return arrowLR(e, el)
+    case 'ArrowLeft': case 'ArrowRight':
+      if (e.shiftKey && !e.altKey && tselArrowFromCell(e, el, b, r, c)) return
+      return arrowLR(e, el)
     case 'Escape': e.preventDefault(); selectBlocks([b.id]); return
   }
 }

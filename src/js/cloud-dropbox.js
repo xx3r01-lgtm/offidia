@@ -115,8 +115,10 @@ CLOUD.dropbox = {
     return all.filter((e) => isObj(e) && e['.tag'] === 'file' && /\.html?$/i.test(str(e.name))).map(dbxMeta).sort((a, b) => b.modified - a.modified)
   },
   stat: dbxStat,
-  async read(ref, known, signal, as) {
+  /** onProgress(got, total): 받은 바이트(내려받기 진행). total은 파일 정보의 크기 */
+  async read(ref, known, signal, as, onProgress) {
     const res = dbxCheck(await cloudCall('dropbox', (tok) => cloudFetch(DBX_CONTENT + '/2/files/download', { method: 'POST', timeout: CLOUD_UPLOAD_TIMEOUT, signal, as,
+      progress: onProgress, size: known && known.size,
       headers: { Authorization: 'Bearer ' + tok, 'Dropbox-API-Arg': dbxArg({ path: ref.id }) } })), tt('내려받기', null, 'op'))
     let m = null
     try { m = JSON.parse(res.headers.get('dropbox-api-result')) } catch { /* 머리글이 없으면 정보를 따로 묻는다 */ }

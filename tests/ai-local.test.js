@@ -80,6 +80,8 @@ const OLLAMA = 'http://localhost:11434/v1', LMS = 'http://localhost:1234/v1'
   eq('verify ollama: embedding model left out of the list', await page.evaluate(() => [...document.querySelectorAll('#ai-models-local option')].map((o) => o.value)), ['gemma2:2b', 'qwen3:8b'])
   eq('verify ollama: tools shown from the server info', await page.evaluate((s) => document.querySelector(s + ' .ai-cap').dataset.tools, sec), 'yes')
   ok(seen.length && seen.every((r) => !r.auth), 'verify ollama: no Authorization header without a key', seen.map((r) => r.url))
+  // 이미지: Ollama capabilities에 vision이 없는 채팅 모델은 이미지를 못 읽는다(첨부를 글로 바꿔 보낸다)
+  eq('vision ollama: models without vision cannot read images', await ev(`[aiVisionSupport('local', 'gemma2:2b'), aiVisionSupport('local', 'qwen3:8b')]`), ['no', 'no'])
   await page.fill(`${sec} .ai-model`, 'gemma2:2b')
   eq('cap: completion-only model cannot use tools', await page.evaluate((s) => document.querySelector(s + ' .ai-cap').dataset.tools, sec), 'no')
   await page.fill(`${sec} .ai-model`, '')
@@ -93,6 +95,7 @@ const OLLAMA = 'http://localhost:11434/v1', LMS = 'http://localhost:1234/v1'
   await waitMsg(/연결됨|연결하지|HTTP/)
   ok(/연결됨 · 모델 2개 \(도구를 쓰는 모델 1개\)/.test(await msg()), 'verify lm studio: models and tool support counted', await msg())
   eq('verify lm studio: chat models in the list', await page.evaluate(() => [...document.querySelectorAll('#ai-models-local option')].map((o) => o.value)), ['qwen/qwen3.8-27b'])
+  eq('vision lm studio: type vlm reads images', await ev(`aiVisionSupport('local', 'qwen/qwen3.8-27b')`), 'yes')
 
   // 키를 넣으면 그 서버로만 보낸다
   seen.length = 0

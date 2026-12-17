@@ -14,7 +14,8 @@ function openRow(rowId, src) {
   if (src instanceof Element) { const r = src.closest('.db'); if (r) { dbId = r.dataset.db; viewId = r.dataset.view || '' } }
   else if (src) { dbId = src.dbId || dbId; viewId = src.viewId || ''; focusTitle = !!src.focusTitle }
   const view = viewId ? viewOf(dbId, viewId) : null
-  const mode = innerWidth < 760 ? 'full' : (view && view.open) || 'side'
+  const ask = src && !(src instanceof Element) && ['side', 'center', 'full'].includes(src.mode) ? src.mode : '' // 버튼이 정한 열기 방식
+  const mode = innerWidth < 760 ? 'full' : ask || (view && view.open) || 'side'
   if (PEEK && PEEK.hostId === rowId) { closePeek(); return }
   if (mode === 'full' || (!PEEK && S.pageId === rowId)) { dropPeek(); go(rowId, { focusTitle }); return }
   endRun(); closeMenu(); closePop(); hideFmt()

@@ -85,6 +85,7 @@ function scrollToBlock(id) {
 }
 function bindBlockEvents() {
   changeHooks.push(refreshLive)
+  bindTblSel() // 단순 표 칸 범위 선택
   // 인라인 수식을 누르면 편집
   ui.page.addEventListener('click', (e) => {
     const m = S.mode === 'edit' && !pageLocked() && e.target.closest ? e.target.closest('.imath') : null

@@ -143,8 +143,12 @@ withDoc('demo-edited.html', DOC.replace('단순한 것이 오래 간다.', '단�
         [['ko-KR', 'ko', '시작하기'], ['ja-JP', 'ja', 'はじめに'], ['zh-CN', 'zh', '快速上手'], ['fr-FR', 'en', 'Getting started']])
     }
     {
-      // 언어를 영어로 골랐다가 “브라우저 설정 따르기”를 고르면 한국어 브라우저에서는 한국어로 돌아온다
-      const T = await open('hosted-old.html', 'ko-KR', () => { if (!sessionStorage.getItem('once')) { sessionStorage.setItem('once', '1'); localStorage.setItem('offidia:lang', '"en"') } })
+      // 언어를 영어로 골랐다가 “브라우저 설정 따르기”를 고르면 한국어 브라우저에서는 한국어로 돌아온다.
+      // 영어는 연 페이지에서 저장하고 다시 열어 넣는다. init 스크립트에 sessionStorage 표시로 “처음 한 번만” 쓰게 하면 안 된다:
+      // 리눅스 headless shell은 다시 연 문서의 init 스크립트에서 sessionStorage가 가끔(2~4%) 비어 보여 영어를 또 써 넣는다(CI에서 실패)
+      const T = await open('hosted-old.html', 'ko-KR')
+      await T.page.evaluate(() => localStorage.setItem('offidia:lang', '"en"'))
+      await T.page.reload(); await T.page.waitForFunction(() => !!window.offidia)
       eq('hosted: saved English first', await T.ev('[UI_LANG, S.doc.pages[0].title]'), ['en', 'Getting started'])
       await T.ev("openUiLangMenu({ left: 100, top: 100, right: 100, bottom: 100, width: 0, height: 0 })"); await T.page.waitForTimeout(300)
       await Promise.all([T.page.waitForNavigation(), T.page.evaluate(() => { const it = [...document.querySelectorAll('.menu *')].find((e) => e.children.length === 0 && /^Use browser setting/.test(e.textContent.trim())); it.closest('[class*=mi], button, [role=menuitem]').click() })])

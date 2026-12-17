@@ -179,7 +179,7 @@ function checkDraft() {
   const doc = parseDocText(d.body)
   if (!doc || docText(doc, true) === docText(S.doc, true)) { clearDraft(); return false } // 자산의 키는 글에 있다: 자산을 빼고 견준다
   showBanner('draft', [h('span', null, svgIcon('save')),
-    h('span', { class: 'grow' }, tt('저장되지 않은 변경이 이 브라우저에 남아 있습니다 ({time}).', { time: new Date(d.at).toLocaleString(UI_LOCALE) })),
+    h('span', { class: 'grow' }, tt('저장되지 않은 변경이 이 브라우저에 남아 있습니다 ({time}).', { time: new Date(d.at).toLocaleString(UI_DATE_LOCALE) })),
     h('button', { onclick: () => { clearDraft(); hideBanner(); cloudAfterDraft(false) } }, tt('버리기')),
     h('button', { class: 'primary', onclick: () => {
       hideBanner(); endRun(); checkpoint()

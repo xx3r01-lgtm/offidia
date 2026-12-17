@@ -26,7 +26,7 @@ function openPageMenu(id, anchor) {
     { label: tt('삭제'), icon: '🗑', danger: true, action: () => deletePage(id) },
   ].filter(Boolean), { keyboard: true })
 }
-// ---- 페이지 메뉴 보강: 이름 바꾸기, 옮기기, 즐겨찾기, 링크 복사, 새 탭에서 열기 -----------------
+// ---- 페이지 메뉴 보강: 이름 바꾸기, 옮기기, 즐겨찾기, 링크 복사, 새 탭에서 열기, 내보내기 ----------
 const pageUrl = (id) => location.href.split('#')[0] + '#p/' + encodeURIComponent(id)
 /** 지금 페이지를 새 창으로(탭이 아니라 창). 지금 창과 같은 크기로 조금 비껴 연다. */
 function openPageWindow() {
@@ -49,6 +49,7 @@ function pageMenuExtra(id, anchor) {
     edit && { label: isFav(p) ? tt('즐겨찾기에서 제거') : tt('즐겨찾기에 추가'), icon: isFav(p) ? '★' : '☆', action: () => toggleFav(id) },
     { label: tt('링크 복사'), icon: '🔗', action: () => copyText(pageUrl(id), tt('페이지 링크를 복사했습니다')) },
     { label: tt('새 탭에서 열기'), icon: '↗', action: () => window.open(pageUrl(id), '_blank', 'noopener') },
+    { label: tt('내보내기…'), icon: 'upload', hint: 'Markdown · HTML · PDF', action: () => openExportDialog(id) }, // 이 페이지(와 하위 페이지)를 파일로
   ].filter(Boolean)
 }
 /** 제자리 이름 바꾸기: 아이콘 버튼 + 제목 입력. Enter나 바깥 클릭으로 적용, Esc로 취소. */

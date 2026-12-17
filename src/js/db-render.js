@@ -26,6 +26,7 @@ function renderDb(dbp, opts = {}) {
     root.append(head)
   }
   root.append(renderDbBar(dbp, view, edit, opts.lk, opts.inline), renderDbChips(dbp, view, edit), renderDbBody(dbp, view, edit))
+  adoptSelBar(root) // 고른 행이 있으면 작업 막대 자리도 바로(db-multiselect.js)
   return root
 }
 function renderDbBody(dbp, view, edit) {
