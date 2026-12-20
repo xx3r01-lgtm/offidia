@@ -8,15 +8,17 @@
 //   다른 점은 셋이다. 스탬프가 서버의 버전(rev)이고, 쓰기가 "마지막으로 본 버전일 때만"이라 그 사이 다른 기기가
 //   저장했으면 ConflictError → 기존 충돌 처리로 간다. 저장 · 감시 간격(CLOUD_PACE)이 로컬보다 느긋하다.
 // · 클라우드에는 로컬과 같은 완전한 offidia HTML을 둔다(내려받아 바로 열 수 있다). 연결된 동안은 클라우드에만 쓴다.
+//   "이 HTML 파일에도 저장"을 켜면 같은 내용을 지금 연 HTML 파일에도 쓴다(cloud-mirror.js). 저장 대상 · 충돌 판단은 그대로 클라우드다.
 // · 앱 등록: 공급자마다 한 번 앱을 등록해 키를 얻는다. CLOUD_BUILTIN에 적어 두면 쓰는 사람은 로그인만 하면 되고,
 //   비워 두면 연결 대화상자에서 넣는다(이 브라우저의 localStorage). Google의 클라이언트 보안 비밀은
 //   "TV 및 입력 제한 기기" 유형의 값이라 원래 비밀로 지킬 수 없다는 전제다(Google 문서도 그렇게 본다).
 // · 저장 자리(localStorage. 문서 · 저장 파일 · 내보내기에는 들어가지 않는다):
 //     offidia:cloud-apps            { dropbox: { appKey }, gdrive: { clientId, clientSecret } } — 대화상자에서 넣은 앱 키
 //     offidia:cloud-auth:<공급자>    { refresh, access, exp, account } — 로그인 토큰
-//     offidia:cloud-link:<시작 docId> { p, id, name, auto? } — 이 HTML 파일로 열면 이어 붙을 클라우드 파일.
+//     offidia:cloud-link:<시작 docId> { p, id, name, auto?, mirror?, ahead? } — 이 HTML 파일로 열면 이어 붙을 클라우드 파일.
 //       시작 docId는 부팅 때 문서의 것(cloudHome)이다. 클라우드에서 다른 문서를 열어도 이 파일을 다시 열면 그 문서로 이어진다.
 //       auto: 열 때 묻지 않고 잇는다(띠에서 "다음부터 묻지 않고 연결"을 골랐다). 없으면 열 때마다 먼저 묻는다.
+//       mirror: 이 HTML 파일에도 함께 저장한다 · ahead: 이 HTML 파일에 클라우드에 아직 없는 내용이 있다(cloud-mirror.js).
 //   file:// 로 연 HTML들은 저장소를 함께 쓴다(Chrome). 그래서 권한을 가장 좁게 받는다:
 //   Dropbox는 App folder(앱 폴더만), Google은 drive.file(offidia가 만든 파일만).
 const CLOUD_BUILTIN = { dropbox: { appKey: '' }, gdrive: { clientId: '', clientSecret: '' } }
@@ -169,11 +171,13 @@ function cloudHandle(id, ref, signal = null) {
 
 // ---- 이 HTML 파일이 이어 붙을 클라우드 파일 ----
 function cloudLink() { const l = lsGet(cloudLinkKey(), null); return isObj(l) && CLOUD[l.p] && typeof l.id === 'string' && l.id ? l : null }
-/** 이 HTML 파일이 이어 붙을 파일로 기억한다. auto를 주지 않으면 같은 파일일 때 원래 값(열 때 묻지 않고 잇기)을 그대로 둔다 */
+/** 이 HTML 파일이 이어 붙을 파일로 기억한다. auto를 주지 않으면 같은 파일일 때 원래 값(열 때 묻지 않고 잇기)을 그대로 둔다.
+ *  같은 파일이면 이 HTML 파일에도 함께 저장하기(mirror)와 이 파일이 앞서 있다는 표시(ahead)도 그대로 둔다(cloud-mirror.js) */
 function cloudRemember(hd, auto) {
-  const old = cloudLink()
-  const on = auto != null ? !!auto : !!(old && old.auto && old.p === hd.cloud && old.id === hd.ref.id)
-  lsSet(cloudLinkKey(), { p: hd.cloud, id: hd.ref.id, name: hd.name, ...(hd.ref.path ? { path: hd.ref.path } : null), ...(on ? { auto: true } : null) })
+  const old = cloudLink(), same = !!(old && old.p === hd.cloud && old.id === hd.ref.id)
+  const on = auto != null ? !!auto : !!(same && old.auto)
+  lsSet(cloudLinkKey(), { p: hd.cloud, id: hd.ref.id, name: hd.name, ...(hd.ref.path ? { path: hd.ref.path } : null), ...(on ? { auto: true } : null),
+    ...(same && old.mirror ? { mirror: true } : null), ...(same && old.ahead ? { ahead: true } : null) })
 }
 function cloudSetAuto(on) {
   const l = cloudLink()
@@ -181,7 +185,7 @@ function cloudSetAuto(on) {
   const { auto, ...rest } = l
   lsSet(cloudLinkKey(), on ? { ...rest, auto: true } : rest)
 }
-function cloudForget() { lsSet(cloudLinkKey(), null) }
+function cloudForget() { lsSet(cloudLinkKey(), null); mirrorForgetCarried() }
 
 // ---- 다시 잇기: 묻기 · 진행 · 중단 ----------------------------------------------------------
 // 이으면 화면이 클라우드의 내용으로 바뀐다. 그래서 열 때 말없이 잇지 않는다:
@@ -263,6 +267,7 @@ async function cloudResumeRun(job) {
   const changed = S.doc !== before
   toast(changed ? tt('{target}의 최신 내용을 불러왔습니다', { target: handleLabel(hd) }) : tt('{target}에 연결했습니다', { target: handleLabel(hd) }), 3500)
   cloudResumed(job)
+  void mirrorResume(interactive) // 이 HTML 파일에도 함께 저장하기로 해 두었으면 다시 켠다(cloud-mirror.js)
   if (S.doc.docId !== cloudHome && !bannerKind()) checkDraft() // 다른 문서를 불러왔다: 그 문서의 임시본도 살핀다
   return true
 }

@@ -59,6 +59,8 @@ const isOwnBlock = (b) => b != null && (normBlock(b) === normBlock(BOOT_BLOCK) |
  * 묻지 않고(interactive가 아닐 때) 이 파일에 없던 문서를 불러오면 S.carried에 남긴다: 위쪽의 [버리기]로 이 파일의 문서로 돌아간다.
  */
 async function adopt(handle, interactive, trusted = false, own = false) {
+  // 클라우드에서 이 HTML 파일로 옮겨 온다: 함께 저장하던 것(cloud-mirror.js)을 마저 써서 이 파일이 지금 화면과 같게 한 뒤 읽는다
+  if (!handle.cloud && MIRROR.handle) { try { await mirrorFlush() } catch { /* 아래에서 견줘 묻는다 */ } }
   if (!(await ensureWrite(handle, interactive))) { if (interactive) toast(tt('쓰기 권한이 없어 연결하지 못했습니다')); return false }
   let file, r
   try { file = await handle.getFile(); r = await readDocFile(file) } catch (err) { // 큰 파일은 조각으로 읽는다
@@ -75,7 +77,8 @@ async function adopt(handle, interactive, trusted = false, own = false) {
   // how: 무엇을 했는지(알림 글) — same 내용이 같음 · empty 빈 파일에 씀 · mine 화면의 변경을 씀 · sync 파일을 따라감 · load/overwrite 사용자가 고름
   let action = disk ? 'keep' : 'overwrite', how = disk ? 'same' : 'empty'
   if (disk && !docSame(disk, S.doc)) {
-    const sameDoc = disk.docId === S.doc.docId, mine = dirty(), known = isOwnBlock(block)
+    // mine: 화면에 이 파일(클라우드)에 없는 변경이 있다. 이 HTML 파일에만 쓰고 클라우드에는 아직 올리지 못한 변경도 그렇다(cloudLocalAhead)
+    const sameDoc = disk.docId === S.doc.docId, mine = dirty() || cloudLocalAhead(handle), known = isOwnBlock(block)
     if (sameDoc && known && mine) { action = 'overwrite'; how = 'mine' }
     else if ((sameDoc || trusted) && !mine && (trusted || own || !interactive)) { action = 'load'; how = 'sync' }
     else if (!interactive) return false
@@ -93,8 +96,9 @@ async function adopt(handle, interactive, trusted = false, own = false) {
   F.stamp = F.seen = stampOf(file)
   F.lastBody = block
   F.lastAssets = r.assets
+  F.lastPlugins = pluginKey(r.plugins) // 불러오면(applyDisk) 그 파일의 플러그인으로, 덮어쓰면 다음 쓰기가 이 화면의 플러그인을 쓴다
   F.size = file.size || 0
-  F.own = !handle.cloud && isOwnBlock(block)
+  F.own = !handle.cloud && !handle.davTarget && isOwnBlock(block) // 주소로 이은 WebDAV 파일은 같은 문서여도 이 페이지 자신의 파일이 아니다
   if (action === 'load') {
     applyDisk(disk, r, file)
     // 서버(sync-dav.js)의 파일은 이 페이지 자신의 파일이다: 서버 쪽이 더 새로웠을 뿐 다른 곳에서 이어 온 문서가 아니다
@@ -120,7 +124,9 @@ async function adopt(handle, interactive, trusted = false, own = false) {
 
 // ---- 내용 맞추기: 고른 파일과 지금 화면이 다를 때 ------------------------------------------
 // 어느 쪽 내용을 남길지는 사용자가 고른다. 양쪽을 나란히 보여(문서 · 마지막 편집 · 페이지 수 · 무엇이 바뀌었는지)
-// 무엇이 덮어써지는지 알고 고르게 한다. 기본 단추(Enter)는 되돌릴 수 있는 "파일 내용 불러오기"(Ctrl+Z)다.
+// 무엇이 덮어써지는지 알고 고르게 한다. 고르는 단추는 그 쪽 카드 안에 둔다: 아래 단추 줄에 "불러오기 · 덮어쓰기"를 두면
+// 카드 이름(파일 · 지금 화면)과 단추 이름 · 자리가 맞지 않아 어느 단추가 어느 쪽을 남기는지 헷갈렸다.
+// 처음 초점(Enter)은 되돌릴 수 있는 "파일 내용 남기기"(Ctrl+Z)다.
 const syncWhen = (ms) => { if (!ms) return ''; try { return new Date(ms).toLocaleString(UI_DATE_LOCALE, { dateStyle: 'medium', timeStyle: 'short' }) } catch { return new Date(ms).toLocaleString() } }
 const docEdited = (doc) => { const t = Date.parse(doc && doc.modified); return Number.isFinite(t) ? t : 0 }
 /** 두 문서의 페이지 차이(파일에 저장되는 모양 기준): 파일에만 · 화면에만 있는 페이지, 양쪽에 있지만 내용이 다른 페이지 */
@@ -139,14 +145,19 @@ function askSync(handle, file, disk, st) {
   const label = handleLabel(handle)
   const fileAt = docEdited(disk) || file.lastModified || 0, screenAt = docEdited(S.doc)
   const newer = fileAt && screenAt && fileAt !== screenAt ? (fileAt > screenAt ? 'file' : 'screen') : ''
-  const card = (side, head, sub, doc, at, tags) => h('section', { class: 'sc-side', dataset: { side } },
+  let close = null // modal의 onOpen이 넘겨준다: 카드 안 단추로 닫는다
+  // pick: 이 쪽을 남기는 단추 { label, value, cls, then(누르면 무슨 일이 생기는지) }
+  const card = (side, head, sub, doc, at, tags, pick) => h('section', { class: 'sc-side', dataset: { side } },
     h('div', { class: 'sc-head' }, h('b', null, head), newer === side && h('span', { class: 'sc-newer' }, tt('더 최근'))),
     h('div', { class: 'sc-name', title: sub }, sub),
     h('dl', { class: 'sc-meta' },
       h('dt', null, tt('문서')), h('dd', null, doc.title || tt('제목 없음')),
       h('dt', null, tt('마지막 편집')), h('dd', null, syncWhen(at) || '—'),
       h('dt', null, tt('페이지')), h('dd', null, String(doc.pages.length))),
-    h('div', { class: 'sc-tags' }, tags.filter(Boolean).map(([cls, text]) => h('span', { class: 'sc-tag ' + cls }, text))))
+    h('div', { class: 'sc-tags' }, tags.filter(Boolean).map(([cls, text]) => h('span', { class: 'sc-tag ' + cls }, text))),
+    h('div', { class: 'sc-pick' },
+      h('p', { class: 'sc-then' }, pick.then),
+      h('button', { class: 'sc-choose' + (pick.cls ? ' ' + pick.cls : ''), dataset: { pick: pick.value }, onclick: () => close && close(pick.value) }, pick.label)))
   const fileTags = [!st.sameDoc ? ['warn', tt('다른 문서')] : st.changed ? ['warn', tt('이 화면을 연 뒤 바뀜')] : ['', tt('이 화면을 열 때와 같음')]]
   const screenTags = [st.mine ? ['warn', tt('저장 안 된 변경 있음')] : ['', tt('저장 안 된 변경 없음')]]
   // 같은 문서면 무엇이 다른지 페이지 단위로 보인다
@@ -167,22 +178,24 @@ function askSync(handle, file, disk, st) {
   const recommendLoad = st.sameDoc && !st.mine && st.changed
   const lead = !st.sameDoc ? tt('{name}에는 다른 문서(“{title}”)가 들어 있습니다. 이 파일을 저장할 곳으로 정하기 전에, 어느 쪽 내용을 남길지 고르세요.', { name: label, title: disk.title || tt('제목 없음') })
     : st.changed && st.mine ? tt('{name}이(가) 이 화면을 연 뒤에 바뀌었고, 화면에도 저장 안 된 변경이 있습니다. 한쪽을 고르면 다른 쪽의 변경은 사라집니다.', { name: label })
-      : recommendLoad ? tt('{name}이(가) 이 화면을 연 뒤에 바뀌었습니다. 화면에는 저장 안 된 변경이 없으니 파일 내용을 불러오면 됩니다.', { name: label })
+      : recommendLoad ? tt('{name}이(가) 이 화면을 연 뒤에 바뀌었습니다. 화면에는 저장 안 된 변경이 없으니 파일 내용을 남기면 됩니다.', { name: label })
         : tt('{name}의 내용이 지금 화면과 다릅니다. 이 파일을 저장할 곳으로 정하기 전에, 어느 쪽 내용을 남길지 고르세요.', { name: label })
   const body = h('div', { class: 'x-form sc-form' },
     h('p', { class: 'sc-lead' }, lead),
     h('div', { class: 'sc-sides' },
-      card('file', tt('파일'), label, disk, fileAt, fileTags),
-      card('screen', tt('지금 화면'), tt('이 창에 보이는 내용'), S.doc, screenAt, screenTags)),
-    diff,
-    h('ul', { class: 'sc-what x-note' },
-      h('li', null, h('b', null, tt('파일 내용 불러오기')), ' — ', tt('화면이 파일 내용으로 바뀝니다. Ctrl+Z로 지금 화면으로 돌아갈 수 있습니다.')),
-      h('li', null, h('b', null, tt('지금 화면으로 파일 덮어쓰기')), ' — ', tt('파일에 있던 내용 대신 지금 화면이 저장됩니다. 파일의 내용은 되돌릴 수 없습니다.'))))
+      card('file', tt('파일'), label, disk, fileAt, fileTags,
+        { label: tt('파일 내용 남기기'), value: 'load', cls: recommendLoad ? 'primary' : '', then: tt('화면이 이 내용으로 바뀝니다. Ctrl+Z로 되돌릴 수 있습니다.') }),
+      card('screen', tt('지금 화면'), tt('이 창에 보이는 내용'), S.doc, screenAt, screenTags,
+        { label: tt('지금 화면 내용 남기기'), value: 'overwrite', cls: 'danger', then: tt('파일이 이 내용으로 덮어써집니다. 파일에 있던 내용은 되돌릴 수 없습니다.') })),
+    diff)
   return modal({ title: st.sameDoc ? tt('파일과 화면의 내용이 다릅니다') : tt('다른 문서가 들어 있는 파일입니다'), body,
-    // 위험한 쪽(덮어쓰기)을 가운데에 두어 기본 포커스(마지막 단추)가 되돌릴 수 있는 불러오기에 가게 한다
-    actions: [{ label: tt('취소'), value: null }, { label: tt('지금 화면으로 파일 덮어쓰기'), value: 'overwrite', danger: true },
-      { label: tt('파일 내용 불러오기'), value: 'load', primary: recommendLoad }],
-    onOpen: ({ el }) => { const m = $('.modal', el); if (m) m.classList.add('sc-modal') } })
+    actions: [{ label: tt('취소'), value: null }],
+    onOpen: ({ el, close: c }) => {
+      close = c
+      const m = $('.modal', el); if (m) m.classList.add('sc-modal')
+      // 처음 초점은 되돌릴 수 있는 쪽(파일 내용 남기기): Enter로 덮어쓰지 않게
+      const b = $('.sc-choose[data-pick="load"]', el); if (b) b.focus()
+    } })
 }
 // 파일 선택 창의 시작 위치.
 // 이 API는 경로 문자열로 시작 폴더를 정할 수 없다(startIn은 정해진 폴더 이름이나 이미 가진 핸들만 받는다).
@@ -283,7 +296,10 @@ function connectCloudAction(primary = false) {
 /** 연결 안내의 한 줄: 이어 둔 클라우드 파일이 있으면 어디인지, 이 파일의 내용은 예전 것일 수 있다는 것(편집은 클라우드에만 저장됐다), 다시 이으면 무슨 일이 일어나는지. 없으면 null */
 function connectCloudNote() {
   const link = cloudLink()
-  return link ? h('p', { class: 'sc-lead sc-cloud' }, ttParts('이 파일은 {target}에 이어져 있습니다. 편집 내용은 클라우드에만 저장되므로 지금 보이는 이 파일의 내용은 최신이 아닐 수 있습니다. 다시 연결하면 화면이 클라우드의 최신 내용으로 바뀝니다.', { target: h('b', null, cloudTarget(link)) })) : null
+  if (!link) return null
+  // 이 HTML 파일에도 함께 저장해 왔으면(cloud-mirror.js) 이 파일은 이 기기에서 고친 데까지는 최신이다
+  if (mirrorLinked(link)) return h('p', { class: 'sc-lead sc-cloud' }, ttParts('이 파일은 {target}에 이어져 있고, 편집 내용을 이 파일에도 함께 저장합니다. 연결하면 다른 기기에서 고친 내용도 불러옵니다.', { target: h('b', null, cloudTarget(link)) }))
+  return h('p', { class: 'sc-lead sc-cloud' }, ttParts('이 파일은 {target}에 이어져 있습니다. 편집 내용은 클라우드에만 저장되므로 지금 보이는 이 파일의 내용은 최신이 아닐 수 있습니다. 다시 연결하면 화면이 클라우드의 최신 내용으로 바뀝니다.', { target: h('b', null, cloudTarget(link)) }))
 }
 /** 연결 안내에서 클라우드를 골랐다: 이어 둔 파일이 있으면 다시 잇고(띠에 진행 상황과 [중단]), 없으면 클라우드 연결 대화상자. true 연결됨 · null 못 이음 · 중단 · 취소 */
 async function connectCloud() {
@@ -322,7 +338,6 @@ async function connectFlow(why = 'connect', davAsked = false) {
   if (!hasFsa && davEligible()) return (await cloudConnectFlow(cloudLink())) ? true : null
   const name = FILE_NAME || tt('이 HTML 파일')
   const startHandle = await rememberedHandle()
-  const copyPath = !startHandle && IS_WINDOWS_PATH
   const alt = connectAlt(why), linked = !!cloudLink()
   // 본문은 한 줄: 이어 둔 클라우드 파일이 있으면 그것을, 없으면 이 파일을 고르라고만 한다(무엇을 고를 수 있는지는 단추가 말한다).
   // 끝줄은 다른 파일을 열려는 사람을 가져오기로 보낸다
@@ -334,16 +349,18 @@ async function connectFlow(why = 'connect', davAsked = false) {
     : [connectCloudAction(), { label: tt('파일 선택…'), value: 'pick', primary: true }])].filter(Boolean),
   onOpen: connectModalOpen })
   if (v === 'import') return importRoute(why, openImportDialog)
-  if (v === 'pick') {
-    // 처음(기억한 핸들이 없을 때)에는 이 파일의 경로를 클립보드에 넣어, 선택 창의 파일 이름 칸에 붙여 넣고 Enter로 바로 열게 한다. 클릭(사용자 제스처) 안에서, 선택 창을 열기 전에
-    if (copyPath && (await copyQuiet(FILE_PATH))) toast(tt('이 파일의 경로를 복사했습니다. 선택 창의 파일 이름 칸에 Ctrl+V를 누르고 Enter를 누르세요.'), 8000)
-    const r = await pickAndAdopt(startHandle)
-    // 문서가 아닌 파일(Markdown …)을 골랐고 가져오기를 골랐다. offidia JSON 문서는 고르기 창으로, 나머지는 importFiles
-    if (r && r.file) return importRoute(why, () => void offidiaRouteFiles([r.file], { frontmatter: !!lsGet(IMPORT_KEY, {}).frontmatter }))
-    return r ? true : null
-  }
+  if (v === 'pick') return connectLocalFile(startHandle, why)
   if (v === 'cloud') return connectCloud()
   return v === 'alt' ? false : null
+}
+async function connectLocalFile(startHandle, why = 'connect') {
+  const copyPath = !startHandle && IS_WINDOWS_PATH
+  // 처음(기억한 핸들이 없을 때)에는 이 파일의 경로를 클립보드에 넣어, 선택 창의 파일 이름 칸에 붙여 넣고 Enter로 바로 열게 한다. 클릭(사용자 제스처) 안에서, 선택 창을 열기 전에
+  if (copyPath && (await copyQuiet(FILE_PATH))) toast(tt('이 파일의 경로를 복사했습니다. 선택 창의 파일 이름 칸에 Ctrl+V를 누르고 Enter를 누르세요.'), 8000)
+  const r = await pickAndAdopt(startHandle)
+  // 문서가 아닌 파일(Markdown …)을 골랐고 가져오기를 골랐다. offidia JSON 문서는 고르기 창으로, 나머지는 importFiles
+  if (r && r.file) return importRoute(why, () => void offidiaRouteFiles([r.file], { frontmatter: !!lsGet(IMPORT_KEY, {}).frontmatter }))
+  return r ? true : null
 }
 /** 새 문서(S.detached)의 연결 안내: 지금 열린 HTML 파일이 아니라 새 파일이나 클라우드에 처음 저장한다(그 파일의 문서를 덮어쓰지 않게).
  *  why · 돌려주는 값은 connectFlow와 같다: true 연결됨 · false 다른 길(연결 없이 편집 · 사본 다운로드) · null 취소. */
@@ -384,7 +401,8 @@ function disconnect(forget) {
   clearTimeout(F.timer)
   const old = F.handle
   if (old && F.own && F.lastBody != null) ownBody = F.lastBody // 이 페이지 자신의 파일: 끊은 뒤 다시 이을 때 알아보게
-  Object.assign(F, { handle: null, shell: null, stamp: null, seen: null, lastBody: null, lastAssets: null, size: 0, conflict: null, error: null, firstPending: 0, own: false })
+  Object.assign(F, { handle: null, shell: null, stamp: null, seen: null, lastBody: null, lastAssets: null, lastPlugins: null, size: 0, conflict: null, error: null, firstPending: 0, own: false })
+  mirrorStop() // 클라우드와 함께 이 HTML 파일에 쓰던 것도 멈춘다(켜 둔 것은 이어 둔 파일에 남는다 — cloud-mirror.js)
   hideBanner()
   if (forget && old) {
     if (old.cloud) cloudForget()

@@ -59,7 +59,7 @@ const ok = H.check
   ok('설명이 있거나 없는 메뉴 항목과 슬라이더가 같은 높이', menuRows.some(row => row.hint)
     && menuRows.some(row => !row.hint && !row.slider) && menuRows.some(row => row.slider)
     && new Set(menuRows.map(row => row.height)).size === 1, menuRows)
-  ok('편집 모드에서 뷰어 배율은 작은 텍스트 바로 위', await page.getByRole('menuitem', { name: /작은 텍스트/ })
+  ok('편집 모드에서 뷰어 배율은 작은 텍스트 바로 위', await page.getByRole('menuitemcheckbox', { name: /작은 텍스트/ })
     .evaluate(el => el.previousElementSibling.textContent.includes('뷰어 배율')))
   await slider.fill('100')
   await page.keyboard.press('Escape')

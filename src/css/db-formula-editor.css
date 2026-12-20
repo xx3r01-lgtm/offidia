@@ -1,0 +1,76 @@
+/* ---- 수식 편집 창 (db-formula-editor.js) ---- */
+.modal.fxm{width:min(880px,100%);height:min(680px,calc(100vh - 40px));max-height:100%;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.fxm .fxm-hd{display:flex;align-items:center;gap:8px;padding:14px 14px 10px 20px;flex:none}
+.fxm .fxm-hd h2{margin:0;flex:1;min-width:0;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fxm .fxm-ti{display:grid;place-items:center;color:var(--muted)}
+.fxm .fxm-ti svg{width:18px;height:18px}
+.fxm .fxm-x{display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:999px;background:none;color:var(--muted);cursor:pointer}
+.fxm .fxm-x:hover{background:var(--hover);color:var(--fg)}
+.fxm .fxm-x svg{width:16px;height:16px}
+.fxm .fxm-top{padding:0 20px 10px;flex:none}
+
+/* 식 입력칸: 색을 입힌 <pre>와 글자를 투명하게 한 <textarea>를 한 칸에 겹친다. 칸 높이는 글을 따라 자라고 바깥 틀이 스크롤한다 */
+.fxm .fx-code{display:grid;grid-template-columns:minmax(0,1fr);min-height:92px;max-height:min(32vh,260px);overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--side);cursor:text}
+.fxm .fx-code:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.fxm .fx-code>.fx-hl,.fxm .fx-code>.fx-ta{grid-area:1/1;margin:0;padding:10px 12px;border:0;font:13.5px/1.65 var(--mono);letter-spacing:0;tab-size:2;
+  white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;box-sizing:border-box;min-width:0}
+.fxm .fx-hl{pointer-events:none;color:var(--fg)}
+.fxm .fx-ta{background:transparent;color:transparent;caret-color:var(--fg);resize:none;overflow:hidden;outline:none;width:100%;height:100%;min-height:0;border-radius:8px}
+.fxm .fx-ta::placeholder{color:var(--faint)}
+.fxm .fx-ta::selection{background:color-mix(in srgb,var(--accent) 28%,transparent);color:transparent}
+/* 식 조각 색: 문법 색(code-syntax.css)에 더해 연산자 · 괄호 · 속성 · 틀린 자리 */
+.fx-op{color:#d9730d}
+.fx-pn{color:var(--muted)}
+.fx-pr{font-weight:600}
+.fx-bad{text-decoration:underline wavy var(--danger);text-decoration-skip-ink:none;text-underline-offset:3px}
+@media (prefers-color-scheme:dark){.fx-op{color:#ffa344}}
+
+.fxm .fxm-pv{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--muted)}
+/* 미리 볼 행 고르기: 같은 창의 함수 찾기 칸·설정 창 고르기 칸(.st-sel)과 같은 모양 */
+.fxm .fxm-pv select{max-width:min(320px,50vw);font:inherit;font-size:13px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;outline:none;cursor:pointer}
+.fxm .fxm-pv select:hover:not(:disabled){background:var(--hover)}
+.fxm .fxm-pv select:focus{border-color:var(--accent)}
+.fxm .fxm-pv select:disabled{opacity:.55;cursor:default}
+.fxm .fxm-kind{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+.fxm .fxm-kind:empty{display:none}
+.fxm .fxm-out{margin-top:6px;font:13px/1.55 var(--mono);color:var(--fg);max-height:4.8em;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+.fxm .fxm-out.faint{color:var(--faint);font-family:var(--font)}
+.fxm .fxm-out.err{color:var(--danger);font-family:var(--font)}
+
+/* 아래: 왼쪽 목록 · 오른쪽 설명 */
+.fxm .fxm-body{flex:1;min-height:0;display:flex;border-top:1px solid var(--line)}
+.fxm .fxm-side{width:250px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.fxm .fxm-q{margin:10px 10px 6px;padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;outline:none}
+.fxm .fxm-q:focus{border-color:var(--accent)}
+.fxm .fxm-list{flex:1;min-height:0;overflow:auto;padding:0 6px 10px}
+.fxm .fxm-cat{padding:10px 8px 3px;font-size:12px;font-weight:600;color:var(--muted)}
+.fxm .fxm-it{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:3px 8px;border:0;border-radius:6px;background:none;color:var(--fg);text-align:left;cursor:pointer;font-size:13px}
+.fxm .fxm-it:hover{background:var(--hover)}
+.fxm .fxm-it.on{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.fxm .fxm-it .ic{display:grid;place-items:center;width:18px;flex:none;color:var(--muted)}
+.fxm .fxm-it .ic svg,.fxm .fxm-dh .ic svg{width:15px;height:15px}
+.fxm .fxm-it .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:12.5px}
+.fxm .fxm-none{padding:12px 8px;font-size:13px;color:var(--faint)}
+.fxm .fxm-doc{flex:1;min-width:0;overflow:auto;padding:16px 20px}
+.fxm .fxm-dh{display:flex;align-items:center;gap:8px}
+.fxm .fxm-dh .ic{display:grid;place-items:center;color:var(--muted)}
+.fxm .fxm-sig{font:600 14px/1.5 var(--mono);overflow-wrap:anywhere}
+.fxm .fxm-desc{margin:8px 0 14px;color:var(--fg);font-size:14px;line-height:1.6}
+.fxm .fxm-sec{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--muted)}
+.fxm .fxm-ex{margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:12.5px/1.6 var(--mono)}
+.fxm .fxm-ex .src{display:flex;align-items:flex-start;gap:8px}
+.fxm .fxm-ex code{flex:1;min-width:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.fxm .fxm-ex .res{color:var(--muted);overflow-wrap:anywhere}
+.fxm .fxm-ex .res.err{color:var(--danger);font-family:var(--font)}
+.fxm .fxm-put{display:grid;place-items:center;flex:none;width:22px;height:22px;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer}
+.fxm .fxm-put:hover{background:var(--hover);color:var(--fg)}
+.fxm .fxm-put svg{width:14px;height:14px}
+.fxm .fxm-intro p{margin:0 0 10px;color:var(--muted);font-size:13.5px;line-height:1.65}
+.fxm>.acts{margin:0;padding:10px 16px;border-top:1px solid var(--line);flex:none}
+
+/* 좁은 화면: 목록과 설명을 위아래로 */
+@media (max-width:640px){
+  .modal.fxm{height:calc(100vh - 24px)}
+  .fxm .fxm-body{flex-direction:column}
+  .fxm .fxm-side{width:auto;height:45%;flex:none;border-right:0;border-bottom:1px solid var(--line)}
+}

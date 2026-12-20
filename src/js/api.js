@@ -27,7 +27,8 @@ window.offidia = Object.freeze({
   /** 이미 쓰기 권한이 있는 파일 핸들에 연결한다(묻지 않음). */
   attachHandle: (handle) => adopt(handle, false),
   flush: () => flush(),
-  /** 내보낼 파일 목록 [{name, data}] — o: { format: 'md'|'html', scope: 'page'|'subtree'|'all', images, csv, page?: 기준 페이지 id(없으면 지금 페이지) } (내려받지 않는다) */
+  /** 내보낼 파일 목록 [{name, data}] — o: { format: 'offidia'|'md'|'html', scope: 'page'|'subtree'|'all', images, csv, page?: 기준 페이지 id(없으면 지금 페이지), linked? }
+   *  (내려받지 않는다). 'offidia'는 고른 페이지만 담은 offidia HTML 파일 하나 */
   exportFiles: (o) => exportBuild(exportOpts(o)),
   /** 내보내기 실행(내려받기 · PDF는 인쇄 창) */
   export: (o) => runExport(o),
@@ -43,6 +44,8 @@ window.offidia = Object.freeze({
   setMode: (m) => (m === 'edit' ? enterEdit() : exitEdit()),
   status: () => ({ mode: S.mode, connected: !!F.handle, file: F.handle ? F.handle.name : null, cloud: F.handle && F.handle.cloud ? F.handle.cloud : null, dav: !!(F.handle && F.handle.dav), dirty: dirty(),
     conflict: F.conflict ? F.conflict.kind : null, error: F.error ? String(F.error) : null, rev: S.rev, savedRev: S.savedRev, detached: S.detached,
+    // 클라우드와 함께 이 HTML 파일에도 저장(cloud-mirror.js): on 쓰는 중 · stop 켜 두었는데 멈춘 이유 · rev 이 파일에 마지막으로 쓴 화면의 rev
+    mirror: { on: !!MIRROR.handle, stop: MIRROR.stop || null, rev: MIRROR.rev },
     // 지금 쓰는 저장의 진행(sync-progress.js): phase 'prepare' | 'send', sent · total 바이트(total 0이면 진행을 모른다)
     saving: F.prog ? { phase: F.prog.phase, sent: F.prog.sent, total: F.prog.total } : null,
     // 이은 곳에서 바뀐 내용을 내려받는 진행(같은 모양: sent는 받은 바이트)

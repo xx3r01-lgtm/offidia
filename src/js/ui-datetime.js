@@ -9,6 +9,9 @@ let dtSkip = false // 열린 칸을 다시 눌렀다: 닫기만 한다
 const dtKind = (el) => (el instanceof HTMLInputElement && (el.type === 'date' || el.type === 'time') && !el.disabled && !el.readOnly && !el.classList.contains('native') ? el.type : null)
 const dtOpenFor = (inp) => !!(menu && ((dtMenu && dtMenu.m === menu && dtMenu.inp === inp) || (selMenu && selMenu.m === menu && selMenu.s === inp)))
 function dtInit() {
+  // 숫자는 keypress, 화살표·Backspace 는 keydown 이 칸을 바꾼다(dtTyped)
+  document.addEventListener('keydown', dtKeyNote, true)
+  document.addEventListener('keypress', dtKeyNote, true)
   // 크롬 계열에서만: 다른 브라우저는 칸을 누르면 제 창을 열어 둘이 겹친다
   if (!(window.CSS && CSS.supports && CSS.supports('selector(::-webkit-calendar-picker-indicator)'))) return
   document.documentElement.classList.add('dt-app')
@@ -46,6 +49,27 @@ function dtSet(inp, v) {
   inp.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+// ---- 칸에 글자로 칠 때 ----
+// 브라우저는 연·월·일·시·분 한 칸을 칠 때마다 change 를 낸다(분 "35"면 "03"·"35" 두 번). 그때마다 팝오버를 다시 그리면
+// 칸이 새로 생겨 포커스와 고치던 자리를 잃는다 — 한 글자만 들어가고 끝났다. 그래서 친 change 는 값만 반영하고 칸은 그대로 두며,
+// 한 칸에서 이어 친 것은 실행 취소 한 번으로 묶는다. 목록·달력에서 고른 값(dtSet)은 전처럼 다시 그린다.
+let dtRun = null // { inp, rev, top } 마지막으로 친 칸, 그 뒤의 문서 판, 그때의 실행 취소 맨 위
+let dtKey = null // { el, at } 마지막으로 키를 누른 날짜·시간 칸과 그 시각(event.timeStamp)
+/** 칸을 키보드로 고친 change 인가. 포커스로는 알 수 없다: 한 칸을 다 채워 다음 칸(시 → 분)으로 넘어가는 순간의
+ *  change 에서는 document.activeElement 가 잠깐 비어 있다. 그래서 그 칸에서 방금 키를 눌렀는지로 본다. */
+const dtTyped = (e) => !!(e && e.isTrusted && dtKey && dtKey.el === e.target && e.timeStamp - dtKey.at < 1000)
+const dtKeyNote = (e) => { if (dtKind(e.target)) dtKey = { el: e.target, at: e.timeStamp } }
+/** fn(문서를 바꾸며 실행 취소 지점을 하나 찍는다)을 하고, 같은 칸에서 바로 앞에 친 것이면 그 지점을 앞의 것과 합친다 */
+function dtTypedEdit(inp, fn) {
+  const prev = dtRun && dtRun.inp === inp && dtRun.rev === S.rev ? dtRun.top : null
+  fn()
+  const u = S.undo
+  if (prev && u.length >= 2 && u[u.length - 2] === prev) u.pop()
+  dtRun = { inp, rev: S.rev, top: u[u.length - 1] }
+}
+/** popCommit 과 같되, 칸에 친 change(e)면 팝오버를 다시 그리지 않는다 */
+const popCommitDt = (e, fn) => { if (dtTyped(e)) dtTypedEdit(e.target, () => commit(fn)); else popCommit(fn) }
+
 // ---- 시간: 15분 간격 목록(지금 값이 간격 밖이면 그 자리에 끼운다) ----
 function openTimeMenu(inp) {
   const cur = /^\d{2}:\d{2}/.test(inp.value) ? inp.value.slice(0, 5) : ''
@@ -80,8 +104,8 @@ const calOk = (inp, k) => !((inp.min && k < inp.min) || (inp.max && k > inp.max)
 function calRender(direction = 0) {
   const st = dtMenu, inp = st.inp, view = st.view, today = ymd(new Date()), cur = inp.value
   const nav = (n) => { st.view = new Date(view.getFullYear(), view.getMonth() + n, 1); calRender(n) }
-  const grid = h('div', { class: 'dc-grid' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('span', { class: 'dc-w' }, fmtDow(i))))
-  const first = plusDays(view, -view.getDay())
+  const grid = h('div', { class: 'dc-grid' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('span', { class: 'dc-w' }, fmtDow(weekDow(i)))))
+  const first = plusDays(view, -weekPos(view.getDay()))
   for (let i = 0; i < 42; i++) {
     const d = plusDays(first, i), k = ymd(d)
     grid.append(h('button', { type: 'button', tabindex: '-1', disabled: !calOk(inp, k), 'data-day': k,
@@ -124,7 +148,7 @@ function calKeydown(e) {
     const n = e.key === 'PageUp' ? -1 : 1, d = new Date(at.getFullYear(), at.getMonth() + n, 1)
     d.setDate(Math.min(at.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
     move(d)
-  } else if (e.key === 'Home' || e.key === 'End') { stop(); move(plusDays(at, e.key === 'Home' ? -at.getDay() : 6 - at.getDay())) }
+  } else if (e.key === 'Home' || e.key === 'End') { stop(); move(plusDays(at, e.key === 'Home' ? -weekPos(at.getDay()) : 6 - weekPos(at.getDay()))) }
   else if (e.key === 'Enter' || e.key === ' ') { stop(); calPick(st.at) }
   else if (e.key === 'Escape') { stop(); closeMenu() }
   else if (e.key === 'Tab') closeMenu()

@@ -7,6 +7,10 @@ i18n-zh.js
 demo-zh.js
 i18n-ja.js
 demo-ja.js
+i18n-es.js
+demo-es.js
+i18n-fr.js
+demo-fr.js
 icons-data.js
 icons.js
 logo.js
@@ -21,6 +25,7 @@ page-tags.js
 block-registry.js
 core-state.js
 people.js
+page-title.js
 core-caret.js
 view-shell.js
 view-sidebar.js
@@ -58,6 +63,7 @@ comments.js
 ui-block-command.js
 shortcuts.js
 ai-providers.js
+ai-mcp.js
 ai-chat.js
 ai-agent.js
 ai-chat-panel.js
@@ -90,7 +96,9 @@ db-view-timeline.js
 db-view-feed.js
 db-subitems-deps.js
 db-popovers.js
+db-formula-editor.js
 db-row-layout.js
+db-layout-editor.js
 db-rows.js
 db-drag.js
 db-csv.js
@@ -109,6 +117,7 @@ code-highlight.js
 block-code.js
 block-mermaid.js
 mention-page.js
+link-hover.js
 mention-date.js
 backlinks.js
 block-extra-common.js
@@ -127,12 +136,19 @@ cloud-core.js
 cloud-dropbox.js
 cloud-gdrive.js
 cloud-ui.js
+cloud-mirror.js
 app-update.js
 ui-dialog.js
 search.js
 library.js
 tasks.js
 ui-more-menu.js
+settings.js
+plugins-core.js
+plugins-runtime.js
+plugins-api.js
+plugins-ui.js
+plugins-settings.js
 zip.js
 export.js
 import-run.js

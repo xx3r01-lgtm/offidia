@@ -93,7 +93,10 @@ setKids(CHILD, [B('synced_block', { synced_from: { type: 'block_id', block_id: s
   B('child_database', { title: '' }, null, { id: DB_LINK }), B('child_database', { title: '' }, null, { id: DB_LINK2 })], 'page_id')
 // 전체 페이지 데이터베이스(is_inline: false): 부모 페이지에는 링크만 남는다
 setKids(COLPAGE, [para('In column'), B('child_database', { title: 'Notes' }, null, { id: DB_NOTES })], 'page_id')
-setKids(LOOSE, [para('Loose body')], 'page_id')
+// 예전 템플릿 버튼(template: 안의 블록이 템플릿) · 지금의 버튼 블록(API는 unsupported로만 준다)
+setKids(LOOSE, [para('Loose body'), B('template', { rich_text: [rt('Add task')] }, [B('to_do', { rich_text: [rt('New task')], checked: false, color: 'default' }), para('Notes', [para('Deep')]),
+  para([rt('See '), men({ type: 'page', page: { id: CHILD } }, 'Child')])]),
+  B('unsupported', { block_type: 'button' })], 'page_id')
 pageObj(HOME, { type: 'workspace', workspace: true }, 'Home', { icon: { type: 'emoji', emoji: '🏠' }, cover: { type: 'external', external: { url: 'https://example.com/home-cover.jpg' } } })
 pageObj(CHILD, { type: 'page_id', page_id: HOME }, 'Child', { icon: hosted('icon.png'), cover: { type: 'external', external: { url: 'https://example.com/cover.jpg' } }, last_edited_by: { object: 'user', id: GUEST } })
 // 노션 기본 아이콘: 지금 모양({type:'icon'}), 예전 모양(notion.so/icons 주소), 비슷한 것이 없는 이름
@@ -108,7 +111,7 @@ const DSPROPS_TASKS = {
   Tags: { id: 'tg', name: 'Tags', type: 'multi_select', multi_select: { options: [{ id: 't1', name: 'red', color: 'red' }, { id: 't2', name: 'ux', color: 'purple' }] } },
   Due: { id: 'du', name: 'Due', type: 'date', date: {} },
   Done: { id: 'dn', name: 'Done', type: 'checkbox', checkbox: {} },
-  Est: { id: 'es', name: 'Est', type: 'number', number: { format: 'number_with_commas' } },
+  Est: { id: 'es', name: 'Est', type: 'number', description: null, number: { format: 'number_with_commas' } },
   Link: { id: 'ln', name: 'Link', type: 'url', url: {} },
   Owner: { id: 'ow', name: 'Owner', type: 'people', people: {} },
   Attach: { id: 'at', name: 'Attach', type: 'files', files: {} },
@@ -116,7 +119,7 @@ const DSPROPS_TASKS = {
   Project: { id: 'pr', name: 'Project', type: 'relation', relation: { data_source_id: DS_PROJ, database_id: DB_PROJ, type: 'dual_property', dual_property: { synced_property_id: 'tk', synced_property_name: 'Tasks' } } },
   'Proj count': { id: 'pc', name: 'Proj count', type: 'rollup', rollup: { relation_property_id: 'pr', relation_property_name: 'Project', rollup_property_id: 'title', rollup_property_name: 'Name', function: 'count' } },
   ID: { id: 'id', name: 'ID', type: 'unique_id', unique_id: { prefix: 'T' } },
-  Note: { id: 'nt', name: 'Note', type: 'rich_text', rich_text: {} },
+  Note: { id: 'nt', name: 'Note', type: 'rich_text', description: ' What went well\nand why ', rich_text: {} },
   Created: { id: 'cr', name: 'Created', type: 'created_time', created_time: {} },
   Kind: { id: 'kd', name: 'Kind', type: 'select', select: { options: [{ id: 'k1', name: 'Bug', color: 'red' }] } },
   Btn: { id: 'bt', name: 'Btn', type: 'button', button: {} },
@@ -195,6 +198,7 @@ V(DB_TASKS, DS_TASKS, 'Cal', 'calendar', { date_property_id: 'du', view_range: '
 V(DB_TASKS, DS_TASKS, 'By project', 'table', { group_by: { type: 'relation', property_id: 'pr', sort: { type: 'ascending' }, hide_empty_groups: true } })
 V(DB_TASKS, DS_TASKS, 'Places', 'map', {})
 V(DB_TASKS, DS_TASKS, 'Plan', 'timeline', { date_property_id: 'du', preference: { zoom_level: 'week' }, show_table: true, table_properties: [{ property_id: 'st%3A', visible: true }, { property_id: 'title', visible: true }] })
+V(DB_TASKS, DS_TASKS, 'Weeks', 'list', { group_by: { type: 'date', property_id: 'du', group_by: 'week', start_day_of_week: 1, sort: { type: 'ascending' } } }) // 노션 보기의 "한 주를 시작할 요일"(이슈 #31)
 V(DB_PROJ, DS_PROJ, 'Projects', 'table', {})
 V(DB_PROJ, DS_TASKS, 'Tasks of projects', 'table', {}) // 다른 데이터베이스(Tasks)를 비추는 보기
 V(DB_LINK, DS_TASKS, 'Open tasks', 'table', {}, { filter: { property: 'Status', status: { does_not_equal: 'Done' } }, sorts: [{ property: 'Name', direction: 'ascending' }] })
@@ -304,7 +308,7 @@ function fakeNotion() {
   const summary = await page.textContent('.modal')
   ok(/페이지 4개/.test(summary) && /데이터베이스 3개\(행 5개\)/.test(summary) && /파일 4개/.test(summary) && /구성원 3명/.test(summary) && /댓글 5개/.test(summary), 'summary: counts pages · databases · rows · files · members · comments', summary)
   ok(/댓글 첨부 파일 1개/.test(summary) && !/사용자 정보 읽기 권한/.test(summary), 'summary: comment attachment not imported · no missing-capability note', summary)
-  ok(/form/.test(summary) && /expired\.bin/.test(summary) && /Btn/.test(summary), 'summary: lists skipped block · failed file · button property', summary)
+  ok(/form/.test(summary) && /expired\.bin/.test(summary) && /Btn — 노션 API가 버튼 동작을 알려 주지 않아/.test(summary) && /Loose — 버튼 블록\(노션 API가/.test(summary), 'summary: lists skipped block · failed file · empty button property · button block', summary)
   ok(/노션 기본 아이콘 2개/.test(summary) && /qqzx-blorp/.test(summary), 'summary: counts native icons and lists the one with no match', summary)
   ok(/Places.*map 보기는 표 보기로/.test(summary) && /Board.*옮기지 못한 조건이 있습니다\(필터\)/.test(summary), 'summary: view type fallback · dropped filter condition', summary)
   ok(/Tasks of projects.*다른 데이터베이스를 보여 주는 보기/.test(summary), 'summary: a view of another database inside a database is listed', summary)
@@ -383,8 +387,13 @@ function fakeNotion() {
   const pprops = Object.fromEntries(projects.db.props.map((p) => [p.name, p]))
   eq('db: property types', ['Name', 'Status', 'Tags', 'Due', 'Done', 'Est', 'Link', 'Owner', 'Attach', 'Score', 'Project', 'Proj count', 'ID', 'Note', 'Created', 'Kind', 'Author'].map((n) => props[n] && props[n].type),
     ['title', 'status', 'multi_select', 'date', 'checkbox', 'number', 'url', 'person', 'files', 'number', 'relation', 'rollup', 'unique_id', 'text', 'created_time', 'select', 'created_by'])
-  ok(!props.Btn, 'db: button property left out')
+  ok(props.Btn && props.Btn.type === 'button' && !props.Btn.action.steps.length && !d.pages.some((q) => q.parent === tasks.id && q.props && props.Btn.id in q.props), 'db: button property kept as an empty button (no row values)', props.Btn)
+  const tb = loose.blocks.find((b) => b.type === 'button'), tpl = tb && tb.actions[0]
+  eq('block: old template button → button block inserting its children', [loose.blocks.map((b) => b.type), tb && tb.label, tpl && tpl.type, tpl && tpl.where, tpl && tpl.blocks.slice(0, 3).map((b) => [b.type, b.html, b.indent || 0])],
+    [['p', 'button'], 'Add task', 'insert', 'below', [['todo', 'New task', 0], ['p', 'Notes', 0], ['p', 'Deep', 1]]])
+  ok(tpl && tpl.blocks[3] && tpl.blocks[3].html.includes(`data-page="${child.id}"`) && !tpl.blocks[3].html.includes('data-notion'), 'block: a page mention inside the template points to the imported page', tpl && tpl.blocks[3])
   eq('db: status groups and colors', props.Status.options.map((o) => [o.name, o.group, o.color]), [['Not started', 'todo', 'default'], ['In progress', 'doing', 'blue'], ['Done', 'done', 'green']])
+  eq('db: property description (이슈 #29) — string kept, null → none', [props.Note.desc, 'desc' in props.Est, 'desc' in props.Name], ['What went well\nand why', false, false])
   eq('db: number format · ID prefix and next', [props.Est.format, props.ID.prefix, props.ID.next], ['comma', 'T', 4])
   ok(props.Project.db === projects.id && props.Project.pair === pprops.Tasks.id && pprops.Tasks.type === 'relation' && pprops.Tasks.pair === props.Project.id, 'db: dual relation keeps its pair', [props.Project, pprops.Tasks])
   eq('db: rollup through the relation', [props['Proj count'].rel, props['Proj count'].target, props['Proj count'].calc], [props.Project.id, 'title', 'count'])
@@ -412,7 +421,7 @@ function fakeNotion() {
 
   // ---- 보기 ----
   const tv = tasks.db.views, vb = (name) => tv.find((v) => v.name === name)
-  eq('views: names and types in Notion order (map → table)', tv.map((v) => [v.name, v.type]), [['All', 'table'], ['Board', 'board'], ['Cal', 'calendar'], ['By project', 'table'], ['Places', 'table'], ['Plan', 'timeline']])
+  eq('views: names and types in Notion order (map → table)', tv.map((v) => [v.name, v.type]), [['All', 'table'], ['Board', 'board'], ['Cal', 'calendar'], ['By project', 'table'], ['Places', 'table'], ['Plan', 'timeline'], ['Weeks', 'list']])
   const all = vb('All')
   eq('view: sort by name', all.sorts, [{ prop: props.Due.id, desc: true }])
   eq('view: "or" filter with a relative date and a checkbox (by property id)', [all.filterOp, all.filters], ['or', [{ prop: props.Due.id, op: 'after', value: 'one_week_ago' }, { prop: props.Done.id, op: 'unchecked', value: '' }]])
@@ -425,6 +434,7 @@ function fakeNotion() {
   eq('view: grouped by relation, ascending, empty groups hidden', [vb('By project').group, vb('By project').groupCfg], [props.Project.id, { sort: 'asc', hideEmpty: true }])
   const pl = vb('Plan')
   eq('view: timeline date · zoom · table columns', [pl.date, pl.timeline.unit, pl.timeline.cols], [props.Due.id, 'week', [props.Status.id]])
+  eq('view: grouped by week starting on Monday (start_day_of_week 1)', [vb('Weeks').group, vb('Weeks').groupCfg], [props.Due.id, { by: 'week', weekStart: 1, sort: 'asc' }])
   eq('views: other database keeps only its own views', projects.db.views.map((v) => v.name), ['Projects'])
 
   // ---- 구성원 · 작성자 · 멘션 · 댓글 ----

@@ -10,6 +10,8 @@ function tableView(dbp, view, rows, edit) {
     const th = h('div', { class: 'db-th', style: `width:${colW(view, p)}px`, dataset: { prop: p.id }, title: edit ? tt('눌러서 속성 편집') : p.name,
       onclick: (e) => { if (edit && Date.now() - resizedAt > 300 && !e.target.classList.contains('rz')) openPropMenu(dbp.id, p.id, e.currentTarget, view.id) } },
     h('span', { class: 'pi' }, typeIcon(p.type)), h('span', { class: 'pn' }, p.name))
+    const di = propDescMark(th, p, 'top', edit) // 설명이 있으면 이름 뒤 ⓘ + 마우스 올림 설명(이슈 #29)
+    if (di) th.append(di)
     if (edit) th.append(h('div', { class: 'rz', title: tt('끌어서 너비 조절\n더블클릭해서 내용에 맞추기'), onpointerdown: (e) => startResize(e, dbp.id, view.id, p.id, th), ondblclick: (e) => fitCol(e, dbp.id, view.id, p.id, th) }))
     if (edit) bindColDrag(th, dbp.id, view.id, p.id)
     head.append(th)
@@ -21,7 +23,7 @@ function tableView(dbp, view, rows, edit) {
     const tr = h('div', { class: 'db-tr', dataset: { row: r.id } },
       edit ? h('div', { class: 'db-gut db-rh', title: tt('끌어서 옮기기\n클릭해서 메뉴 열기'), onpointerdown: (e) => onRowHandle(e, dbp.id, view.id, r.id, tr) }, '⋮⋮') : h('div', { class: 'db-gut' }))
     for (const p of props) {
-      const td = h('div', { class: 'db-td' + (p.type === 'title' ? ' title' : '') + (edit && editableProp(p) ? ' ed' : '') + (view.wrapCols?.includes(p.id) ? ' wrapped' : '') + ' t-' + p.type, style: `width:${colW(view, p)}px` }, renderValue(r, p))
+      const td = h('div', { class: 'db-td' + (p.type === 'title' ? ' title' : '') + (edit && editableProp(p) ? ' ed' : '') + (view.wrapCols?.includes(p.id) ? ' wrapped' : '') + ' t-' + p.type, style: `width:${colW(view, p)}px` }, renderValue(r, p), copyValueBtn(r, p))
       if (p.type === 'title') td.append(h('button', { class: 'db-open', title: tt('페이지로 열기'), onclick: (e) => { e.stopPropagation(); openRow(r.id, e.currentTarget) } }, tt('열기')))
       bindValueCell(td, dbp.id, r.id, p.id)
       tr.append(td)

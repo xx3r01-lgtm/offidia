@@ -49,7 +49,7 @@ function pageMenuExtra(id, anchor) {
     edit && { label: isFav(p) ? tt('즐겨찾기에서 제거') : tt('즐겨찾기에 추가'), icon: isFav(p) ? '★' : '☆', action: () => toggleFav(id) },
     { label: tt('링크 복사'), icon: '🔗', action: () => copyText(pageUrl(id), tt('페이지 링크를 복사했습니다')) },
     { label: tt('새 탭에서 열기'), icon: '↗', action: () => window.open(pageUrl(id), '_blank', 'noopener') },
-    { label: tt('내보내기…'), icon: 'upload', hint: 'Markdown · HTML · PDF', action: () => openExportDialog(id) }, // 이 페이지(와 하위 페이지)를 파일로
+    { label: tt('내보내기…'), icon: 'upload', hint: 'offidia · Markdown · PDF', action: () => openExportDialog(id) }, // 이 페이지(와 하위 페이지)를 파일로
   ].filter(Boolean)
 }
 /** 제자리 이름 바꾸기: 아이콘 버튼 + 제목 입력. Enter나 바깥 클릭으로 적용, Esc로 취소. */

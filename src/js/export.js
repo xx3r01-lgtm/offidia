@@ -1,5 +1,6 @@
-// ---- 내보내기 대화상자: Markdown · HTML · PDF --------------------------------------------
-// 범위(이 페이지 / 하위 페이지 포함 / 전체) × 형식. 여러 파일은 zip으로: 하위 페이지는 "부모 이름/" 폴더에,
+// ---- 내보내기 대화상자: offidia 문서 · Markdown · HTML · PDF --------------------------------------------
+// 범위(이 페이지 / 하위 페이지 포함 / 전체) × 형식. offidia 문서는 언제나 HTML 파일 하나(앱 + 고른 페이지 — exportDoc).
+// Markdown · 읽기 전용 HTML은 여러 파일이면 zip으로: 하위 페이지는 "부모 이름/" 폴더에,
 // 이미지는 그 페이지의 폴더에, 데이터베이스는 .csv + 행 페이지. 페이지끼리의 링크는 상대 경로가 된다.
 const EXPORT_KEY = 'offidia:export'
 const exportName = (s) => str(s).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).replace(/^[\s.]+|[\s.]+$/g, '') || tt('제목 없음')
@@ -25,7 +26,7 @@ function dataUrlBytes(url) {
 }
 function exportOpts(o) {
   o = isObj(o) ? o : {}
-  const format = ['md', 'html', 'pdf'].includes(o.format) ? o.format : 'md'
+  const format = ['offidia', 'md', 'html', 'pdf'].includes(o.format) ? o.format : 'md'
   return { format, scope: ['page', 'subtree', 'all'].includes(o.scope) ? o.scope : 'page', images: o.images !== false, csv: o.csv != null ? !!o.csv : format === 'md',
     page: typeof o.page === 'string' && pageById(o.page) ? o.page : null, linked: !!o.linked }
 }
@@ -55,9 +56,12 @@ function exportLinked(set) {
     if (html.includes('data-page')) { d.innerHTML = html; for (const a of d.querySelectorAll('a[data-page]')) add(a.getAttribute('data-page')) }
     return html
   }
-  for (const p of set) for (const b of p.blocks || []) {
-    if (b.type === 'page') add(b.page)
-    mapBlockHtml(b, scan) // 글 · 캡션 · 표의 칸(exportRelink가 링크를 바꾸는 자리와 같다)
+  for (const p of set) {
+    scan(richTitle(p)) // 제목 안 멘션(page-title.js)
+    for (const b of p.blocks || []) {
+      if (b.type === 'page') add(b.page)
+      mapBlockHtml(b, scan) // 글 · 캡션 · 표의 칸(exportRelink가 링크를 바꾸는 자리와 같다)
+    }
   }
   return out
 }
@@ -128,7 +132,7 @@ function exportTagsYaml(p) {
   return '---\ntags:\n' + tags.map(item).join('\n') + '\n---\n\n'
 }
 function exportPageMd(p, ctx) {
-  const head = exportTagsYaml(p) + '# ' + (p.title || tt('제목 없음')) + '\n\n'
+  const head = exportTagsYaml(p) + '# ' + (richTitle(p) ? inlineMd(exportRelink(richTitle(p), (id) => (ctx && ctx.link ? ctx.link(id) : null))) : p.title || tt('제목 없음')) + '\n\n' // 서식 제목은 Markdown 서식 · 링크로
   if (p.db) return head + dbToMarkdown(p) + '\n'
   const dbp = isRowPage(p) ? dbPageOf(p.parent) : null // 행의 속성은 노션처럼 "이름: 값" 줄로
   // 파일 속성: 파일에 담긴 것은 zip 안의 파일로 꺼내 링크한다(이미지를 빼고 내보내면 이름만)
@@ -239,6 +243,12 @@ function exportCover(p, ctx) {
   const src = safeSrc(resolveSrc(c))
   return src ? `<img class="page-cover-image" src="${escapeHtml(src)}" alt="" style="object-position:center ${Number.isFinite(Number(p.coverPos)) ? Number(p.coverPos) : 50}%">` : ''
 }
+const exportNotionColor = (c) => c.replace(/_bg$/, '_background') // 노션식 클래스 이름: 다시 가져올 때 색으로 읽힌다
+/** 글 안의 인라인 HTML → 내보낼 HTML: 멘션은 내보낸 페이지로 가는 링크, 색은 노션식 클래스, 수식은 MathML */
+function exportInlineHtml(html, ctx) {
+  return exportRelink(html, ctx.link).replace(/<span data-color="([a-z_]+)">/g, (m0, c) => `<span data-color="${c}" class="highlight-${exportNotionColor(c)}">`)
+    .replace(/<span data-tex="([^"]*)">[^<]*<\/span>/g, (m0, t) => `<span class="imath" data-tex="${t}">${texToMathML(htmlToText(t), false)}</span>`) // 글 안의 수식은 MathML로
+}
 function exportBlocksHtml(blocks, ctx) {
   // 들여쓰기 → 나무: 더 깊이 들여쓴 뒤따르는 블록이 자식
   const root = { kids: [] }, stack = [{ ind: -1, node: root }]
@@ -249,9 +259,8 @@ function exportBlocksHtml(blocks, ctx) {
     stack[stack.length - 1].node.kids.push(node)
     stack.push({ ind, node })
   }
-  const nc = (c) => c.replace(/_bg$/, '_background') // 노션식 클래스 이름: 다시 가져올 때 색으로 읽힌다
-  const inline = (html) => exportRelink(html, ctx.link).replace(/<span data-color="([a-z_]+)">/g, (m0, c) => `<span data-color="${c}" class="highlight-${nc(c)}">`)
-    .replace(/<span data-tex="([^"]*)">[^<]*<\/span>/g, (m0, t) => `<span class="imath" data-tex="${t}">${texToMathML(htmlToText(t), false)}</span>`) // 글 안의 수식은 MathML로
+  const nc = exportNotionColor
+  const inline = (html) => exportInlineHtml(html, ctx)
   const anchors = blocks.some((b) => b.type === 'toc') // 목차가 있으면 제목에 닻(id)을 단다
   const col = (b, cls = '') => { const c = [cls, b.color ? 'block-color-' + nc(b.color) : ''].filter(Boolean).join(' '); return (b.color ? ` data-color="${b.color}"` : '') + (c ? ` class="${c}"` : '') }
   const kids = (n) => (n.kids.length ? `<div class="kids">${list(n.kids)}</div>` : '')
@@ -339,7 +348,7 @@ function exportPageHtml(p, ctx) {
   return `<article class="xp" id="x-${escapeHtml(p.id)}">${trail.length ? `<nav class="xcrumbs">${trail.join(' / ')}</nav>` : ''}<header>`
     + exportCover(p, ctx)
     + (p.icon ? `<div class="page-header-icon"><span class="icon">${exportIcon(p.icon, '', ctx)}</span></div>` : '')
-    + `<h1 class="page-title">${escapeHtml(p.title || tt('제목 없음'))}</h1>`
+    + `<h1 class="page-title">${richTitle(p) ? exportInlineHtml(richTitle(p), ctx) : escapeHtml(p.title || tt('제목 없음'))}</h1>` // 서식 제목(page-title.js)
     + exportTagsHtml(p)
     + (props.length ? `<table class="properties"><tbody>${props.map((q) => `<tr><th>${escapeHtml(q.name)}</th><td>${exportValHtml(p, q, ctx)}</td></tr>`).join('')}</tbody></table>` : '')
     + `</header><div class="page-body">${p.db ? exportDbHtml(p, ctx) : exportBlocksHtml(p.blocks, { ...ctx, page: p })}</div></article>`
@@ -347,8 +356,9 @@ function exportPageHtml(p, ctx) {
 function exportHtmlDoc(title, body) {
   return `<!DOCTYPE html>\n<html lang="${UI_LANG}">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="generator" content="offidia export">\n<title>${escapeHtml(title)}</title>\n<style>\n${exportCss()}\n</style>\n</head>\n<body class="xdoc">\n${body}\n</body>\n</html>\n`
 }
-/** 내보낼 파일 목록 [{ name: '폴더/파일', data: 문자열 | Uint8Array }] (Markdown · HTML) */
+/** 내보낼 파일 목록 [{ name: '폴더/파일', data: 문자열 | Uint8Array }] (offidia 문서 · Markdown · HTML) */
 function exportBuild(o) {
+  if (o.format === 'offidia') { const f = exportDocFile(o); return [{ name: f.name, data: docOutText(f.out) }] } // 큰 문서는 글 하나가 될 수 없다: 내려받기는 runExport가 Blob으로
   const cur = exportRoot(o), set = exportSet(o.scope, cur, o.linked)
   const csvOnly = new Set() // "이 페이지"만 낼 때: 이 페이지에 놓인 데이터베이스는 CSV만 곁들인다
   if (o.scope === 'page' && o.csv) for (const b of cur.blocks) { const d = b.type === 'database' ? dbPageOf(b.db) : null; if (d && !set.includes(d)) { set.push(d); csvOnly.add(d.id) } }
@@ -388,6 +398,53 @@ function exportBuild(o) {
   }
   return files
 }
+// ---- offidia 문서로: 고른 페이지만 담은 HTML 파일 하나(앱 + 문서) ----------------------------------------------------
+// 지금 보는 화면 그대로 열리고(받은 쪽에서도 보기 모드로 시작한다), 다시 편집하거나 다른 offidia 문서로 가져올 수 있다. zip이 아니다.
+// 새 문서를 쓰는 길은 문서 나누기(doc-split.js)와 같다: 셸은 pristineShell, 정리는 offidiaSubset — 담지 않은 페이지로 가는 멘션 · 링크는
+// 글자, 하위 페이지 줄은 뺀다, 대상 데이터베이스를 담지 않은 관계형은 이어진 행 제목을 적은 텍스트. 새 docId라 이 문서의 임시본과 섞이지 않는다.
+// 휴지통 · 버전 기록은 담지 않는다.
+/** 담을 페이지: set + 그 페이지에 놓인 데이터베이스(링크된 보기의 원본까지)와 데이터베이스 안(행 · 행 템플릿 · 행의 하위 페이지).
+ *  행만 담기고 그 데이터베이스가 빠지면 데이터베이스는 자리 표시(속성 · 보기만)로 둔다 — 행의 속성이 보이게. → { ids, stubs } */
+function exportDocIds(set) {
+  const ids = new Set(), dbs = new Set(), stubs = new Set(), todo = []
+  const add = (p) => { if (p && !ids.has(p.id)) { ids.add(p.id); todo.push(p) } }
+  const addDb = (id) => {
+    const d = dbPageOf(id)
+    if (!d || dbs.has(d.id)) return
+    dbs.add(d.id)
+    add(d)
+    for (const q of pageDescendants(d.id)) add(q)
+  }
+  for (const p of set) add(p)
+  while (todo.length) {
+    const p = todo.pop()
+    if (p.db) addDb(p.id)
+    for (const b of p.blocks || []) if (b.type === 'database') {
+      addDb(b.db)
+      if (Array.isArray(b.views)) for (const v of b.views) if (isObj(v) && v.db) addDb(v.db)
+    }
+  }
+  for (const id of ids) { const p = pageById(id); if (isRowPage(p) && !ids.has(p.parent)) stubs.add(p.parent) }
+  return { ids, stubs }
+}
+/** offidia 문서로 내보낼 문서(정리한 문서 객체). 제목 · 첫 페이지는 기준 페이지, 전체 작업 공간이면 이 문서의 것(페이지 템플릿까지) */
+function exportDoc(o) {
+  const root = exportRoot(o), all = o.scope === 'all'
+  const { ids, stubs } = exportDocIds(exportSet(o.scope, root, o.linked))
+  for (const id of stubs) ids.add(id)
+  const pages = S.doc.pages.map((p) => (stubs.has(p.id) ? splitStubPage(p, 'up', null) : p)) // 이름은 담지 않는 페이지 것도 쓴다(관계형 → 글자)
+  const sub = offidiaSubset({ ...S.doc, docId: uuid(), title: all ? S.doc.title : root.title || tt('제목 없음'), home: all ? S.doc.home : root.id, modified: nowIso(), pages },
+    ids, { emojis: true, templates: all }, { skipped: [] })
+  const icon = str(S.doc.icon), key = icon.startsWith('asset:') ? icon.slice(6) : '' // 문서 아이콘으로 올린 그림은 offidiaSubset이 세지 않는다
+  if (key && S.doc.assets[key]) sub.assets[key] = S.doc.assets[key]
+  return sub
+}
+/** → { name: '제목.html', out: docOut(글 · Blob은 docOutText · docOutData로), doc } */
+function exportDocFile(o) {
+  const doc = exportDoc(o)
+  return { name: fileSafe(doc.title) + '.html', out: docOut(pristineShell(), doc, plgUsedIn(doc)), doc } // 플러그인은 담는 페이지가 쓰는 것만(plugins-core.js)
+}
+
 /** PDF: 인쇄용 사본을 만들어 브라우저 인쇄 창을 연다. 화면의 앱은 인쇄에서 빠지고 사본만 찍힌다(하위 페이지는 새 쪽에서 이어진다). */
 let printRoot = null
 function endPrint() {
@@ -416,6 +473,12 @@ async function runExport(o) {
   o = exportOpts(o)
   try {
     if (o.format === 'pdf') { await exportPdf(o); return }
+    if (o.format === 'offidia') {
+      const f = exportDocFile(o)
+      saveText(f.name, await docOutData(f.out), 'text/html')
+      toast(tt('{name} 파일로 내보냈습니다', { name: f.name }))
+      return
+    }
     await pageIconsReady() // 선 아이콘의 SVG 글을 쓰려면 묶음이 풀려 있어야 한다
     const files = exportBuild(o)
     if (files.length === 1) {
@@ -434,7 +497,7 @@ function openExportDialog(pageId) {
   const one = typeof pageId === 'string' && pageById(pageId) ? pageId : null
   const saved = lsGet(EXPORT_KEY, {}), cur = one ? pageById(one) : curPage()
   const pick = (list, val) => { const s = h('select', null, list.map(([v, l]) => h('option', { value: v }, l))); s.value = list.some(([v]) => v === val) ? val : list[0][0]; return s }
-  const format = pick([['md', tt('Markdown 및 CSV')], ['html', tt('HTML (읽기 전용)')], ['pdf', tt('PDF (인쇄)')]], saved.format)
+  const format = pick([['offidia', tt('offidia 문서 (HTML 파일 하나)')], ['md', tt('Markdown 및 CSV')], ['html', tt('HTML (읽기 전용)')], ['pdf', tt('PDF (인쇄)')]], saved.format)
   const scope = pick([['page', tt('이 페이지 — {title}', { title: cur.title || tt('제목 없음') })], ['subtree', tt('하위 페이지 포함 ({n}쪽)', { n: pageDescendants(cur.id).length + 1 })],
     !one && ['all', tt('전체 작업 공간 ({n}쪽)', { n: S.doc.pages.length })]].filter(Boolean), saved.scope)
   const images = h('input', { type: 'checkbox' }), csv = h('input', { type: 'checkbox' })
@@ -464,14 +527,18 @@ function openExportDialog(pageId) {
   scope.addEventListener('change', syncLinked)
   syncLinked()
   const csvOn = { md: saved.csvMd !== false, html: !!saved.csvHtml }
+  const imagesRow = h('label', { class: 'x-row' }, h('span', null, tt('이미지 포함')), images)
   const csvRow = h('label', { class: 'x-row' }, h('span', null, tt('데이터베이스는 CSV로')), csv)
   const note = h('p', { class: 'x-note' })
   const sync = () => {
-    csvRow.hidden = format.value === 'pdf'
-    csv.checked = !!csvOn[format.value]
-    note.textContent = format.value === 'md' ? tt('한 페이지는 .md 파일 하나로, 여러 페이지나 이미지·CSV가 있으면 폴더 구조를 담은 zip으로 받습니다. 페이지 사이의 링크는 상대 경로가 됩니다.')
-      : format.value === 'html' ? tt('편집기 없이 내용과 스타일만 담은 HTML입니다(이미지는 파일 안에 내장). 여러 페이지는 zip으로 받습니다. 편집기까지 담긴 사본은 문서 메뉴의 “사본 다운로드”를 쓰세요.')
-        : tt('브라우저의 인쇄 창이 열립니다. 대상에서 “PDF로 저장”을 고르세요. 하위 페이지는 새 쪽에서 이어 붙이고, 접힌 토글은 펼쳐서 찍습니다.')
+    const f = format.value
+    imagesRow.hidden = f === 'offidia' // offidia 문서는 그림까지 문서 그대로
+    csvRow.hidden = f === 'pdf' || f === 'offidia'
+    csv.checked = !!csvOn[f]
+    note.textContent = f === 'offidia' ? tt('지금 화면 그대로 열리는 offidia 파일 하나로 받습니다. 고른 페이지와 그 안의 데이터베이스만 담기고, 받은 사람도 브라우저로 열어 보거나 편집할 수 있습니다. 담지 않은 페이지로 가는 링크는 글자로 남습니다.')
+      : f === 'md' ? tt('한 페이지는 .md 파일 하나로, 여러 페이지나 이미지·CSV가 있으면 폴더 구조를 담은 zip으로 받습니다. 페이지 사이의 링크는 상대 경로가 됩니다.')
+        : f === 'html' ? tt('편집기 없이 내용과 스타일만 담은 HTML입니다(이미지는 파일 안에 내장). 여러 페이지는 zip으로 받습니다. 화면 그대로 파일 하나에 담으려면 “offidia 문서”를 고르세요.')
+          : tt('브라우저의 인쇄 창이 열립니다. 대상에서 “PDF로 저장”을 고르세요. 하위 페이지는 새 쪽에서 이어 붙이고, 접힌 토글은 펼쳐서 찍습니다.')
   }
   format.addEventListener('change', sync)
   csv.addEventListener('change', () => { csvOn[format.value] = csv.checked })
@@ -480,8 +547,7 @@ function openExportDialog(pageId) {
     h('label', { class: 'x-row' }, h('span', null, tt('형식')), format),
     h('label', { class: 'x-row' }, h('span', null, tt('범위', null, 'scope')), scope),
     linkedRow, linkedBox,
-    h('label', { class: 'x-row' }, h('span', null, tt('이미지 포함')), images),
-    csvRow, note)
+    imagesRow, csvRow, note)
   modal({ title: tt('내보내기'), body, actions: [{ label: tt('취소') }, { label: tt('내보내기'), primary: true, run: () => {
     // 페이지 메뉴에서 고른 범위는 문서 메뉴의 "전체 작업 공간" 기억을 덮지 않는다
     lsSet(EXPORT_KEY, { format: format.value, scope: one && saved.scope === 'all' ? 'all' : scope.value, images: images.checked, csvMd: csvOn.md, csvHtml: csvOn.html, linked: wantLinked })

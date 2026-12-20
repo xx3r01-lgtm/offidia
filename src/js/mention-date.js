@@ -110,12 +110,15 @@ function openDateChipPop(chip) {
   if (!el || pageLocked()) return
   let view = null // 보고 있는 달의 1일
   const cur = () => (document.contains(chip) ? validDateAttr(chip.getAttribute('data-date')) : null)
-  const apply = (iso, rm) => {
+  const curDate = (iso) => h('div', { class: 'cur-date' }, fmtDate(iso.slice(0, 10)) + (iso.includes('T') ? ' ' + timeLabel(iso.slice(11)) : ''), h('small', null, ' · ' + dateLabel(iso)))
+  // typed: 시간 칸에 글자로 치는 중 — 다시 그리면 칸을 잃으므로 위 표시만 바꾼다(ui-datetime.js dtTyped)
+  const apply = (iso, rm, typed = false) => {
     if (!cur() || !validDateAttr(iso)) return closePop()
     rm = rm ? validRemind(rm, iso) || '0' : null
     domEdit(el, () => { chip.setAttribute('data-date', iso); if (rm) chip.setAttribute('data-remind', rm); else chip.removeAttribute('data-remind') })
     decorateDates(el)
-    rebuildPop()
+    const hd = typed && pop && pop.el.querySelector('.cur-date')
+    if (hd) hd.replaceWith(curDate(iso)); else rebuildPop()
     checkReminders()
   }
   openPop(chip, () => {
@@ -123,10 +126,11 @@ function openDateChipPop(chip) {
     if (!iso) return null
     const day = iso.slice(0, 10), time = iso.slice(11), rm = validRemind(chip.getAttribute('data-remind'), iso), sel = isoToDate(day), today = ymd(new Date())
     if (!view) view = new Date(sel.getFullYear(), sel.getMonth(), 1)
-    const withTime = (d) => d + (time ? 'T' + time : '')
+    // 시간은 칩에서 읽는다: 시간 칸에 친 것은 팝오버를 다시 그리지 않고 반영된다
+    const withTime = (d) => { const t = (cur() || iso).slice(11); return d + (t ? 'T' + t : '') }
     const nav = (n) => { view = new Date(view.getFullYear(), view.getMonth() + n, 1); rebuildPop() }
-    const grid = h('div', { class: 'dc-grid' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('span', { class: 'dc-w' }, fmtDow(i))))
-    const first = plusDays(view, -view.getDay())
+    const grid = h('div', { class: 'dc-grid' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('span', { class: 'dc-w' }, fmtDow(weekDow(i)))))
+    const first = plusDays(view, -weekPos(view.getDay()))
     for (let i = 0; i < 42; i++) {
       const d = plusDays(first, i), k = ymd(d)
       grid.append(h('button', { type: 'button', class: 'dc-day' + (d.getMonth() !== view.getMonth() ? ' out' : '') + (k === today ? ' today' : '') + (k === day ? ' on' : ''),
@@ -136,15 +140,19 @@ function openDateChipPop(chip) {
     ck.checked = !!time
     ck.addEventListener('change', () => apply(ck.checked ? day + 'T09:00' : day, rm))
     const ti = time ? h('input', { type: 'time', class: 'dc-time', value: time, 'aria-label': tt('시간') }) : null
-    if (ti) ti.addEventListener('change', () => { if (/^\d{2}:\d{2}/.test(ti.value)) apply(day + 'T' + ti.value.slice(0, 5), rm) })
+    if (ti) ti.addEventListener('change', (e) => {
+      if (!/^\d{2}:\d{2}/.test(ti.value)) return
+      const v = day + 'T' + ti.value.slice(0, 5)
+      if (dtTyped(e)) dtTypedEdit(ti, () => apply(v, rm, true)); else apply(v, rm)
+    })
     const canNotify = 'Notification' in window && Notification.permission === 'default'
     return h('div', { class: 'dpop' },
-      h('div', { class: 'cur-date' }, fmtDate(day) + (time ? ' ' + timeLabel(time) : ''), h('small', null, ' · ' + dateLabel(iso))),
+      curDate(iso),
       h('div', { class: 'dc-head' }, popBtn('‹', () => nav(-1), 'x'), h('span', null, fmtYM(view.getFullYear(), view.getMonth() + 1)), popBtn('›', () => nav(1), 'x')),
       grid,
       h('label', { class: 'row' }, ck, ' ' + tt('시간 포함'), ti),
       h('label', { class: 'row' }, h('span', { class: 'lb' }, ico(tt('🔔 알림'))),
-        popSel([['', tt('없음')], ...(time ? REMIND_TIME : REMIND_DAY)], rm || '', (v) => apply(iso, v || null))),
+        popSel([['', tt('없음')], ...(time ? REMIND_TIME : REMIND_DAY)], rm || '', (v) => apply(cur() || iso, v || null))),
       rm && canNotify ? popBtn(tt('브라우저 알림도 받기…'), () => { Promise.resolve(Notification.requestPermission()).then(() => { rebuildPop(); checkReminders() }, () => {}) }, 'wide') : null,
       h('div', { class: 'acts' },
         popBtn(tt('오늘로'), () => { view = null; apply(withTime(today), rm) }),

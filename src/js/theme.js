@@ -35,7 +35,3 @@ function toggleTheme() {
   setTheme(t)
   toast(tt('{theme} 모드', { theme: THEME_LABEL[t] }), 1400)
 }
-function openThemeMenu(rect) {
-  const cur = getTheme()
-  openMenu(rect, [{ section: tt('테마') }, ...Object.keys(THEME_LABEL).map((t) => ({ label: THEME_LABEL[t] + (t === cur ? '  ✓' : ''), icon: { system: '🖥', light: '☀', dark: '🌙' }[t], action: () => setTheme(t) }))], { keyboard: true })
-}

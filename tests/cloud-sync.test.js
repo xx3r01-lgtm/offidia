@@ -11,7 +11,7 @@ const GID = 'test-client.apps.googleusercontent.com', GSECRET = 'GOCSPX-test-sec
 const GID_WEB = 'web-client.apps.googleusercontent.com' // 있는 클라이언트지만 유형이 "웹 애플리케이션"
 const IGNORE = /ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_FILE_NOT_FOUND|status of (400|401|404|409|428|503)/
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, dropbox-api-arg, x-upload-content-type',
-  'access-control-allow-methods': 'GET, POST, PATCH, PUT, OPTIONS', 'access-control-expose-headers': 'dropbox-api-result, location' }
+  'access-control-allow-methods': 'GET, POST, PATCH, PUT, OPTIONS', 'access-control-expose-headers': 'dropbox-api-result, location, x-guploader-uploadid' }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(fn, ms = 8000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await sleep(40) } return false }
 const b64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -148,7 +148,9 @@ function fakeGoogle() {
       const uid = 'U' + G.seq++, id = mm[1] ? decodeURIComponent(mm[1]) : null
       if (id && !G.files.get(id)) return send(route, 404, notFound)
       G.sessions.set(uid, { id, md: JSON.parse(req.postData() || '{}') })
-      return route.fulfill({ status: 200, headers: { ...CORS, location: 'https://www.googleapis.com' + P + '?uploadType=resumable&upload_id=' + uid }, body: '' })
+      // 실제 Google은 X-GUploader-UploadID를 늘 내보인다. noLocation: 브라우저가 Location을 못 읽는 경우(앱은 upload_id로 주소를 만든다)
+      const loc = G.noLocation ? null : 'https://www.googleapis.com' + P + url.search + '&upload_id=' + uid
+      return route.fulfill({ status: 200, headers: { ...CORS, 'x-guploader-uploadid': uid, ...(loc ? { location: loc } : null) }, body: '' })
     }
     if (P === '/drive/v3/about') return send(route, 200, { user: { displayName: 'Me', emailAddress: 'me@gmail.com' } })
     if (P === '/drive/v3/files' && m === 'GET') {
@@ -205,14 +207,13 @@ function fakeGoogle() {
   eq('menu: item uses the cloud icon', item && item.icon, 'cloud')
   eq('menu: no separate cloud / HTML file / JSON items', item && item.others, 0)
   await page.click('.menu .item:has-text("클라우드 / 파일 / WebDAV에 연결")')
-  await page.click('.menu .item:has-text("클라우드 / 파일에 연결")')
   await page.waitForSelector('.modal')
   if (!(await page.$('.modal.cl-modal'))) await page.click('.modal .acts button:has-text("클라우드…")') // 연결 안내(파일 쓰기가 되는 브라우저) → 클라우드
   await page.waitForSelector('.modal.cl-modal')
   const localNote = await page.evaluate(() => (document.querySelector('.modal .cl-local') || {}).textContent || '')
   ok(/이 HTML 파일에는 저장되지 않습니다/.test(localNote) && /클라우드의 파일에만 저장/.test(localNote) && /연결하기 전 내용 그대로/.test(localNote), 'dialog: warns that this HTML file is not saved while connected', localNote)
   eq('dialog: the warning sits right under the intro', await page.evaluate(() => document.querySelector('.modal .cl-form').children[1].className), 'cl-local')
-  eq('dialog: provider dropdown lists Dropbox and Google Drive', await page.evaluate(() => [...document.querySelectorAll('.cl-provider option')].map((o) => [o.value, o.textContent])), [['dropbox', 'Dropbox'], ['gdrive', 'Google Drive']])
+  eq('dialog: provider dropdown lists the clouds and WebDAV', await page.evaluate(() => [...document.querySelectorAll('.cl-provider option')].map((o) => [o.value, o.textContent])), [['dropbox', 'Dropbox'], ['gdrive', 'Google Drive'], ['webdav','WebDAV']])
   eq('dialog: Dropbox selected first', await page.inputValue('.cl-provider'), 'dropbox')
   eq('dialog: only the selected provider pane is shown', await page.evaluate(() => [...document.querySelectorAll('.cl-prov')].map((s) => [s.dataset.provider, s.hidden])), [['dropbox', false], ['gdrive', true]])
   ok(await page.evaluate(() => document.querySelector('.cl-prov[data-provider="dropbox"] details.cl-app').open), 'dialog: app setup is open when no app key is set')
@@ -258,8 +259,24 @@ function fakeGoogle() {
   ok(/\.html$/.test(await page.inputValue('.cl-newname')), 'pick: new file name defaults to <title>.html', await page.inputValue('.cl-newname'))
   await page.fill('.cl-newname', '내 노트')
   await page.waitForTimeout(400); await page.screenshot({ path: H.tmp('shot-cloud-pick.png') })
+  // 올리고 받는 동안: 알림이 아니라 위쪽 띠에 무엇을 하는지와 진행. 올리기는 멈출 수 없어 [중단]이 없고, 받기부터 [중단]
+  const busy = () => page.evaluate(() => { const b = document.querySelector('.banner[data-kind="cloud-busy"]'); return b && !b.hidden && { text: b.querySelector('[role=status]').textContent, step: b.querySelector('.cl-bar-step').textContent, stop: !!b.querySelector('.cl-bar-stop:not([hidden])'), local: !!b.querySelector('.cl-bar-local') } })
+  const progToast = () => page.evaluate(() => { const t = document.querySelector('.toast:not([hidden])'); return !!t && /올리는 중|내려받는 중/.test(t.textContent) })
+  D.delay = 400
   await primary()
+  await page.waitForFunction(() => document.querySelector('.banner[data-kind="cloud-busy"] .cl-bar-step')?.textContent.startsWith('새 파일로 올리기'))
+  const upBar = await busy()
+  ok(/Dropbox · 내 노트\.html에 연결하는 중…/.test(upBar.text), 'connect: uploading shown in the top banner, naming the file', upBar)
+  eq('connect: no stop button while uploading, no "disconnect and edit"', [upBar.stop, upBar.local], [false, false])
+  eq('connect: no progress toast while uploading', await progToast(), false)
+  await page.waitForFunction(() => /파일 정보 확인|최신 내용 내려받기/.test(document.querySelector('.banner[data-kind="cloud-busy"] .cl-bar-step')?.textContent || ''))
+  const downBar = await busy()
+  eq('connect: then checking / downloading in the same banner, with a stop button', [downBar && downBar.stop, downBar && downBar.local], [true, false])
+  eq('connect: no progress toast while downloading', await progToast(), false)
+  await page.waitForTimeout(300); await page.screenshot({ path: H.tmp('shot-cloud-connect-busy.png'), clip: { x: 0, y: 0, width: 1300, height: 110 } })
   await page.waitForFunction(() => window.offidia.status().cloud === 'dropbox')
+  D.delay = 0
+  eq('connect: banner gone once connected', await busy(), null)
   const f = [...D.files.values()][0]
   eq('connect: one file in the app folder', [D.files.size, f && f.name], [1, '내 노트.html'])
   const addArg = D.log.find((l) => l.path === '/2/files/upload').arg
@@ -341,8 +358,8 @@ function fakeGoogle() {
   eq('relink: both sides shown, screen marked as having unsaved changes', await page.evaluate(() => [...document.querySelectorAll('.modal .sc-side')].map((e) => [e.dataset.side, e.querySelector('.sc-name').textContent, e.querySelector('.sc-tag').textContent])),
     [['file', 'Dropbox · 내 노트.html', '이 화면을 연 뒤 바뀜'], ['screen', '이 창에 보이는 내용', '저장 안 된 변경 있음']])
   ok(/내용이 다른 페이지 1개/.test(await page.textContent('.modal .sc-diff')), 'relink: shows which pages differ', await page.textContent('.modal .sc-diff'))
-  eq('relink: no recommended side when both changed', await page.evaluate(() => !!document.querySelector('.modal .acts button.primary')), false)
-  await page.click('.modal .acts button:has-text("지금 화면으로 파일 덮어쓰기")')
+  eq('relink: no recommended side when both changed', await page.evaluate(() => !!document.querySelector('.modal .sc-choose.primary')), false)
+  await page.click('.modal .sc-side[data-side="screen"] .sc-choose')
   ok(await until(() => f.content.includes('MARK-DRAFT')), 'relink: my unsaved change uploaded to the same file')
   eq('relink: still one file', D.files.size, 1)
   ok(await until(async () => (await ls('offidia:draft:' + homeId)) === null, 3000), 'relink: draft cleared after upload')
@@ -360,6 +377,10 @@ function fakeGoogle() {
   const bar = () => page.evaluate(() => { const b = document.querySelector('.banner'); return b.hidden ? '' : b.dataset.kind || '?' })
   const barText = () => page.evaluate(() => document.querySelector('.banner').textContent)
   const metaCalls = () => D.log.filter((l) => l.path === '/2/files/get_metadata').length
+  // 앞 페이지는 아직 연결돼 있어 감시(fast()로 250ms마다 get_metadata)가 돈다. m0를 센 뒤 새로고침으로 내려가기 전에 감시가 끼면
+  // 새 페이지가 보낸 것처럼 하나 더 세어진다(got 15 want 14). 저장할 것이 없는지 보고, 감시를 멈추고, 하던 확인이 끝난 뒤에 센다
+  await page.waitForFunction(() => !window.offidia.status().dirty)
+  await ev('clearInterval(F.poll); F.chain')
   let m0 = metaCalls()
   await page.reload()
   await page.waitForFunction(() => !!window.offidia)
@@ -404,6 +425,18 @@ function fakeGoogle() {
   eq('stop: auto-connect turned off', (await ls('offidia:cloud-link:' + homeId)).auto, undefined)
   ok(!!(await ls('offidia:cloud-link:' + homeId)), 'stop: link itself kept')
   eq('stop: stays in view mode', await page.evaluate(() => document.body.classList.contains('editing')), false)
+  // 문서 메뉴의 "클라우드 / 파일에 연결…"로 다시 잇기(파일에 쓸 수 없는 브라우저는 연결 대화상자의 길 — cloudConnectFlow): 같은 띠와 [중단].
+  // 중단하면 받던 요청을 끊고 이 파일의 내용에 머문다
+  void ev('void cloudConnectFlow(cloudLink())')
+  await page.waitForSelector('.banner[data-kind="cloud-busy"] .cl-bar-stop')
+  eq('menu connect: progress in the top banner, no "disconnect and edit" there', await page.evaluate(() => !!document.querySelector('.banner .cl-bar-local')), false)
+  await page.click('.banner .cl-bar-stop')
+  eq('menu connect stop: banner hidden at once', await bar(), '')
+  ok(/클라우드 연결을 중단했습니다/.test(await toastText()), 'menu connect stop: toast', await toastText())
+  await page.waitForTimeout(1900)
+  eq('menu connect stop: still not connected', (await status()).connected, false)
+  ok(!(await docStr()).includes('MARK-DRAFT'), 'menu connect stop: page was not replaced by the cloud content')
+  ok(!!(await ls('offidia:cloud-link:' + homeId)), 'menu connect stop: link kept')
   D.delay = 0
 
   // ---- 이어 둔 파일이 있어도 ✏️ 편집은 묻지 않고 잇지 않는다: 연결 안내에서 고른다(다른 문서를 가져오려고 편집을 켰을 수 있다) ----
@@ -455,15 +488,18 @@ function fakeGoogle() {
   eq('doc menu: no connection items once connected', await page.evaluate(() => [...document.querySelectorAll('.menu .item')].filter((e) => /연결/.test(e.textContent)).map((e) => e.textContent)), [])
   await page.keyboard.press('Escape')
   await openConn()
-  eq('status menu: disconnect, auto-connect and download a copy', await page.evaluate(() => [...document.querySelectorAll('.menu.conn-menu .item .lb')].map((e) => e.firstChild.textContent)), ['클라우드 연결 끊기', '열 때 클라우드에 바로 연결', '사본 다운로드'])
-  eq('status menu: "not saved to this HTML file" heads the download item', await page.evaluate(() => { const s = document.querySelector('.menu.conn-menu .sec'); return s && [s.textContent, s.nextElementSibling.textContent.startsWith('사본 다운로드')] }), ['이 HTML 파일에는 저장되지 않습니다', true])
+  eq('status menu: disconnect, auto-connect, save-to-this-file switch and download a copy', await page.evaluate(() => [...document.querySelectorAll('.menu.conn-menu .item .lb')].map((e) => e.firstChild.textContent)), ['클라우드 연결 끊기', '열 때 클라우드에 바로 연결', '이 HTML 파일에도 저장', '사본 다운로드'])
+  eq('status menu: no header line', await page.evaluate(() => document.querySelectorAll('.menu.conn-menu .sec').length), 0)
+  // 파일에 직접 쓸 수 없는 브라우저(noPicker): 이 HTML 파일에도 저장 스위치는 꺼진 채 누를 수 없고, 왜인지 덧글로 밝힌다
+  eq('status menu: save-to-this-file switch is off, disabled, says why', await page.evaluate(() => { const it = [...document.querySelectorAll('.menu.conn-menu .item')].find((e) => e.textContent.includes('이 HTML 파일에도 저장')); return it && [it.getAttribute('role'), it.getAttribute('aria-checked'), it.classList.contains('off'), !!it.querySelector('.tgl:not(.on)'), it.querySelector('small').textContent] }),
+    ['menuitemcheckbox', 'false', true, true, 'Chrome · Edge에서만 쓸 수 있습니다'])
   await page.waitForTimeout(400); await page.screenshot({ path: H.tmp('shot-cloud-conn-menu.png'), clip: { x: 800, y: 0, width: 500, height: 220 } })
   const autoItem = await page.evaluate(() => { const it = [...document.querySelectorAll('.menu .item')].find((e) => e.textContent.includes('열 때 클라우드에 바로 연결')); return it && it.getAttribute('aria-checked') })
-  eq('menu: auto-connect toggle shown, off', autoItem, null)
+  eq('menu: auto-connect switch shown, off', autoItem, 'false')
   await page.click('.menu .item:has-text("열 때 클라우드에 바로 연결")')
   eq('menu: toggle turns auto-connect on', (await ls('offidia:cloud-link:' + homeId)).auto, true)
   await openConn()
-  eq('menu: toggle now checked', await page.getAttribute('.menu .item:has-text("열 때 클라우드에 바로 연결")', 'aria-checked'), 'true')
+  eq('menu: switch now on', await page.evaluate(() => { const it = [...document.querySelectorAll('.menu .item')].find((e) => e.textContent.includes('열 때 클라우드에 바로 연결')); return it && [it.getAttribute('aria-checked'), !!it.querySelector('.tgl.on')] }), ['true', true])
   await page.keyboard.press('Escape')
 
   // ---- 자동 연결이 실패하면(잠시 장애) 띠에 이유와 [다시 시도] ----
@@ -562,7 +598,6 @@ function fakeGoogle() {
 
   await gp.click('.ws-name'); await gp.waitForSelector('.menu')
   await gp.click('.menu .item:has-text("클라우드 / 파일 / WebDAV에 연결")')
-  await gp.click('.menu .item:has-text("클라우드 / 파일에 연결")')
   await gp.waitForSelector('.modal')
   if (!(await gp.$('.modal.cl-modal'))) await gp.click('.modal .acts button:has-text("클라우드…")')
   await gp.waitForSelector('.modal.cl-modal')
@@ -607,18 +642,19 @@ function fakeGoogle() {
   await gp.click('.modal .acts button.primary')
   await gp.waitForSelector('.modal h2:has-text("다른 문서가 들어 있는 파일입니다")')
   eq('google: other document — file side tagged, no page diff', await gp.evaluate(() => [document.querySelector('.modal .sc-side[data-side="file"] .sc-tag').textContent, !!document.querySelector('.modal .sc-diff')]), ['다른 문서', false])
-  await gp.click('.modal .acts button:has-text("파일 내용 불러오기")')
+  await gp.click('.modal .sc-side[data-side="file"] .sc-choose')
   await gp.waitForFunction(() => window.offidia.status().cloud === 'gdrive')
   eq('google: opened the other document', await gp.evaluate(() => [window.offidia.doc().docId, window.offidia.doc().title]), ['drive-doc-1', 'Drive 문서'])
   ok((await gdoc()).includes('MARK-DRIVE-SEED'), 'google: its content is shown')
   eq('google: link kept under this HTML file\'s own start id', (await gls('offidia:cloud-link:' + gHome) || {}).id, gf.id)
 
-  // 편집 → 쓰기 직전 버전 확인 + media 업로드
+  // 편집 → 쓰기 직전 버전 확인 + 업로드. 5MB 이하는 media 한 번에, 넘으면 이어 올리기(resumable) — 앱만으로도 5MB를 넘을 수 있다(언어 사전이 늘면)
   await gadd('MARK-G1')
   ok(await until(() => gf.content.includes('MARK-G1')), 'google: edit uploaded')
   const lastPatch = G.log.map((l, i) => [l, i]).filter(([l]) => l.m === 'PATCH').pop()
   const before = G.log.slice(0, lastPatch[1]).reverse().find((l) => l.path === '/drive/v3/files/' + gf.id)
-  ok(lastPatch && /uploadType=media/.test(lastPatch[0].q) && before && /fields=/.test(before.q), 'google: version checked right before a media upload', lastPatch && lastPatch[0].q)
+  const upKind = Buffer.byteLength(gf.content, 'utf8') > 5 * 1024 * 1024 ? 'resumable' : 'media'
+  ok(lastPatch && lastPatch[0].q.includes('uploadType=' + upKind) && before && /fields=/.test(before.q), `google: version checked right before the upload (${upKind})`, lastPatch && lastPatch[0].q)
   // 다른 기기의 수정 → 반영
   G.change(gf, gf.content.replace('MARK-G1', 'MARK-G-REMOTE'))
   ok(await until(async () => (await gdoc()).includes('MARK-G-REMOTE')), 'google: remote change appears here')
@@ -643,13 +679,30 @@ function fakeGoogle() {
   eq('google reload: the linked Drive document is loaded', await gp.evaluate(() => window.offidia.doc().docId), 'drive-doc-1')
   ok((await gdoc()).includes('MARK-G-OTHER'), 'google reload: latest Drive content')
   eq('google reload: no dialog', await gp.evaluate(() => !!document.querySelector('.modal-back')), false)
+  // 5MB 아래 파일은 한 요청으로 올린다(만들기 multipart · 쓰기 media). 앱만으로 5MB를 넘으면 위의 편집은 이 길을 타지 않아 작은 파일로 따로 본다
+  const n0 = G.log.length
+  const smallId = await gev(`(async () => { const m = await CLOUD.gdrive.create('small.html', '<p>SMALL-1</p>'); await CLOUD.gdrive.write({ id: m.id }, '<p>SMALL-2</p>', m.rev); return m.id })()`)
+  const sLog = G.log.slice(n0)
+  ok(sLog.some((l) => l.m === 'POST' && /uploadType=multipart/.test(l.q)) && sLog.some((l) => l.m === 'PATCH' && /uploadType=media/.test(l.q)) && !sLog.some((l) => /uploadType=resumable/.test(l.q)),
+    'google: a file under 5MB goes up in one request (multipart create, media write)', sLog.map((l) => l.m + ' ' + l.q))
+  eq('google: the small file holds what was written', (G.files.get(smallId) || {}).content, '<p>SMALL-2</p>')
+  G.files.delete(smallId) // 다른 파일 목록에 섞이지 않게
   // 5MB가 넘는 파일(그림이 든 문서 등): 한 번에 올리지 않고 이어 올리기(resumable)로
   await gev('Object.assign(CLOUD_PACE, { write: 120, max: 500, again: 120, retry: 300, poll: 250 })')
+  const nBig = G.log.length // 앞의 보통 편집도 이어 올리기일 수 있어 큰 파일을 넣은 뒤의 기록만 본다
   await gp.evaluate(() => { const d = window.offidia.doc(); d.pages.push({ id: 'big-page', title: 'BIG', icon: '', parent: null, blocks: [{ id: 'big-1', type: 'p', html: 'MARK-BIG ' + 'x'.repeat(5400000) }] }); return window.offidia.loadDoc(d) })
   ok(await until(() => gf.content.includes('MARK-BIG'), 20000), 'google: a file over 5MB is saved')
-  const resum = G.log.filter((l) => /uploadType=resumable/.test(l.q))
+  const resum = G.log.slice(nBig).filter((l) => /uploadType=resumable/.test(l.q))
   ok(resum.some((l) => l.m === 'PATCH' && !/upload_id/.test(l.q)) && resum.some((l) => l.m === 'PUT' && /upload_id=/.test(l.q) && !l.auth), 'google: over 5MB uses resumable upload (session, then PUT without the token)', resum.map((l) => l.m + ' ' + l.q))
-  ok(!G.log.some((l) => l.m === 'PATCH' && /uploadType=media/.test(l.q) && l.at > resum[0].at), 'google: no simple upload for the big file')
+  ok(!G.log.slice(nBig).some((l) => l.m === 'PATCH' && /uploadType=media/.test(l.q)), 'google: no simple upload for the big file')
+  // 브라우저가 Location 머리글을 못 읽어도(CORS로 내보이지 않으면) X-GUploader-UploadID로 주소를 만들어 저장한다
+  G.noLocation = true
+  const nNoLoc = G.log.length
+  await gadd('MARK-NO-LOCATION')
+  ok(await until(() => gf.content.includes('MARK-NO-LOCATION'), 20000), 'google: saved even when the Location header is not readable')
+  const put = G.log.slice(nNoLoc).find((l) => l.m === 'PUT')
+  ok(put && /uploadType=resumable/.test(put.q) && /upload_id=U\d+/.test(put.q) && !put.auth, 'google: without Location the upload URL is built from X-GUploader-UploadID', put && put.q)
+  G.noLocation = false
   ok(!B.errs.length, 'no console errors (Google)', B.errs.slice(0, 6))
 
   // ================= 파일에 직접 쓸 수 있는 브라우저: 연결 안내에 "클라우드…" =================

@@ -14,12 +14,14 @@
 const hasFsa = typeof window.showOpenFilePicker === 'function'
 const F = {
   // shell: 파일에서 문서를 뺀 셸(문서 블록이 비고 자산 블록이 없다) · lastBody · lastAssets: 파일에 마지막으로 있던 문서 블록의 글과 자산 블록들 · size: 그 문서의 크기
-  handle: null, shell: null, stamp: null, seen: null, lastBody: null, lastAssets: null, size: 0, chain: Promise.resolve(),
+  // lastPlugins: 파일에 마지막으로 있던 플러그인 블록들의 열쇠(pluginKey — plugins-core.js)
+  handle: null, shell: null, stamp: null, seen: null, lastBody: null, lastAssets: null, lastPlugins: null, size: 0, chain: Promise.resolve(),
   timer: 0, firstPending: 0, flushQueued: false, pollQueued: false, writing: false,
   conflict: null, error: null, savedAt: null, poll: 0,
   own: false, // 이은 곳이 이 페이지 자신의 파일인가(sync-connect.js의 isOwnBlock)
   prog: null, // 지금 쓰는 저장의 진행(sync-progress.js의 saveTracker) — 상태 표시가 보낸 비율 · 남은 시간을 보인다
   load: null, // 이은 곳에서 바뀐 내용을 내려받는 진행(sync-progress.js의 loadTracker) — 상태 표시가 받은 비율 · 남은 시간을 보인다
+  join: null, // 저장 대상으로 삼으려고 다른 곳(클라우드 · 서버)에서 내려받는 진행(loadTracker) — 상태 표시가 "동기화 중…"이다
 }
 const stampOf = (f) => (f ? (f.rev != null ? { r: f.rev, s: f.size } : { m: f.lastModified, s: f.size }) : null)
 const sameStamp = (a, f) => !!a && !!f && (a.r != null || f.rev != null ? a.r === f.rev : a.m === f.lastModified && a.s === f.size)
@@ -39,10 +41,24 @@ const handleLabel = (hd) => (!hd ? '' : hd.cloud ? CLOUD[hd.cloud].name + ' · '
 /** 저장 대상의 종류에 맞는 글을 고른다: 클라우드 · 서버(WebDAV) · 로컬 파일 */
 const byKind = (hd, cloud, dav, disk) => (hd.cloud ? cloud : hd.dav ? dav : disk)
 
+/**
+ * 지금 다른 곳과 내용을 맞추는 중이면 { label: 어디와, prog: 진행(없을 수 있다) }, 아니면 null. 상태 표시가 "동기화 중…"으로 보인다.
+ * · 연결이 끊겼다가(F.error — "연결 끊김 · 다시 시도 중") 다시 저장하는 중이고, 진행이 보일 만큼 오래 걸린다(빨리 실패하는 다시 시도는 깜박이지 않게)
+ * · 클라우드에 잇는 중이다(위쪽 띠 — cloud-ui.js의 cloudBusyBar). 이미 클라우드에 이어져 있으면 그 상태를 보인다
+ * · 저장 대상으로 삼으려고 내려받는 중이다(F.join — 서버 · 다른 파일)
+ */
+function syncingNow() {
+  if (F.handle && F.error && F.writing && F.prog && F.prog.shown) return { label: handleLabel(F.handle), prog: F.prog }
+  if (bannerKind() === 'cloud-busy' && !(F.handle && F.handle.cloud)) return { label: cloudBusyTarget, prog: F.join }
+  if (F.join && F.join.shown) return { label: F.join.label, prog: F.join }
+  return null
+}
 function renderStatus() {
   if (!ui.status) return
   let cls = '', text
-  if (!F.handle && window.offidiaMobile) {
+  const sync = syncingNow()
+  if (sync) { cls = 'busy'; const b = sync.prog ? sync.prog.brief() : ''; text = tt('동기화 중…') + (b ? ' ' + b : '') }
+  else if (!F.handle && window.offidiaMobile) {
     const linked = window.offidiaMobile.storageStatus()
     cls = dirty() || linked === 'pending' ? 'busy' : 'ok'
     text = dirty() ? tt('저장 중…') : linked === 'pending'
@@ -60,10 +76,15 @@ function renderStatus() {
   else if (F.writing || dirty()) { cls = 'busy'; text = (F.writing && F.prog && F.prog.text()) || tt('저장 중…') }
   else { cls = 'ok'; text = F.savedAt ? tt('저장됨 {time}', { time: F.savedAt.toLocaleTimeString(UI_DATE_LOCALE) }) : tt('저장됨') }
   // 오래 걸리는 저장 · 내려받기: 비율의 막대와 툴팁의 보낸(받은) 양 · 속도(sync-progress.js)
-  const busy = cls !== 'busy' ? null : F.writing ? F.prog : F.load
+  const busy = cls !== 'busy' ? null : sync ? sync.prog : F.writing ? F.prog : F.load
   const prog = busy && busy.shown ? busy : null, frac = prog ? prog.frac() : -1
-  ui.status.className = 'status edit-only ' + cls
-  ui.status.title = (F.handle ? (F.handle.cloud && !window.offidiaMobile ? tt('편집 내용이 {name}에 실시간으로 저장됩니다. 이 HTML 파일에는 저장되지 않습니다.', { name: handleLabel(F.handle) })
+  // 동기화 중에는 보기 모드에서도 보인다(오른쪽 위에서 진행을 볼 수 있게 — syncing이 edit-only를 이긴다)
+  ui.status.className = 'status edit-only ' + cls + (sync ? ' syncing' : '')
+  // 클라우드 · WebDAV 주소: 이 HTML 파일에도 함께 저장하는지(cloud-mirror.js), 켜 두었는데 멈췄는지, 저장하지 않는지를 밝힌다
+  ui.status.title = (sync ? tt('{target}과(와) 동기화하는 중입니다', { target: sync.label })
+    : F.handle ? (mirrorRemote() && !window.offidiaMobile ? (mirrorOk() ? tt('편집 내용이 {name}과(와) 이 HTML 파일에 실시간으로 저장됩니다.', { name: handleLabel(F.handle) })
+    : mirrorLinked() ? tt('편집 내용이 {name}에 실시간으로 저장됩니다. 이 HTML 파일에는 지금 저장하지 못하고 있습니다. 상태 표시를 눌러 다시 시작하세요.', { name: handleLabel(F.handle) })
+      : tt('편집 내용이 {name}에 실시간으로 저장됩니다. 이 HTML 파일에는 저장되지 않습니다.', { name: handleLabel(F.handle) }))
     : tt('편집 내용이 {name}에 실시간으로 저장됩니다', { name: handleLabel(F.handle) }))
     : window.offidiaMobile ? tt('문서 설정')
     : DAV.state === 'yes' ? tt('눌러서 이 페이지를 내준 서버나 클라우드에 연결') : hasFsa ? tt('눌러서 이 HTML 파일이나 클라우드에 연결') : tt('눌러서 클라우드(Dropbox · Google Drive)에 연결'))
@@ -71,31 +92,39 @@ function renderStatus() {
   ui.status.style.cursor = 'pointer'
   if (F.handle) ui.status.setAttribute('aria-haspopup', 'menu')
   else ui.status.removeAttribute('aria-haspopup')
-  const pct = Math.floor(frac * 100)
+  const pct = Math.floor(frac * 100), where = sync ? sync.label : F.handle ? handleLabel(F.handle) + mirrorStatusTag() : ''
   ui.status.replaceChildren(...[h('span', { class: 'dot' }), h('span', null, text),
-    frac >= 0 && h('span', { class: 'sbar', role: 'progressbar', 'aria-label': tt('저장 중…'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
+    frac >= 0 && h('span', { class: 'sbar', role: 'progressbar', 'aria-label': sync ? tt('동기화 중…') : tt('저장 중…'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
       h('i', { style: 'width:' + pct + '%' })),
-    F.handle && h('span', { style: 'color:var(--faint)' }, '· ' + handleLabel(F.handle))].filter(Boolean))
+    where && h('span', { style: 'color:var(--faint)' }, '· ' + where)].filter(Boolean))
 }
 function onStatusClick() {
+  if (!F.handle && syncingNow()) return // 잇는 중이다: 멈추려면 위쪽 띠의 [중단]
   if (F.handle && docTooBigErr(F.error)) { void splitFlow(); return } // 크기 때문에 저장하지 못했다: 나누기(doc-split.js)
   if (F.handle) { openConnMenu(); return }
   if (window.offidiaMobile) { openDocumentMenu(ui.status); return }
   if (hasFsa || davMaybe()) connectFlow()
   else cloudConnectFlow(cloudLink())
 }
-/** 이어져 있을 때 상태 표시를 누르면: 연결 메뉴(끊기, 클라우드면 열 때 바로 연결 · 이 HTML 파일에는 저장되지 않는다는 머리와 사본 다운로드) */
+/** 이어져 있을 때 상태 표시를 누르면: 연결 메뉴(끊기, 클라우드면 열 때 바로 연결 · 이 HTML 파일에도 저장 스위치 · 사본 다운로드,
+ *  WebDAV 주소면 이 HTML 파일에도 저장 스위치) */
 function openConnMenu() {
   const hd = F.handle
   openMenu(ui.status.getBoundingClientRect(), [
     hd.cloud ? cloudMenuItem()
-      : hd.dav ? { label: tt('서버 연결 끊기'), icon: '⛓', hint: handleLabel(hd), action: () => {
+      : hd.dav ? { label: tt('서버 연결 끊기'), icon: '⛓', hint: handleLabel(hd), action: async () => {
+        // 이 HTML 파일에도 함께 저장해 왔으면(cloud-mirror.js) 남은 변경을 마저 쓰고, 끊은 뒤에는 이 파일에 이어 계속 저장한다(클라우드와 같다)
+        const local = MIRROR.handle
+        if (local) { try { await mirrorFlush() } catch { /* 아래에서 이 파일에 이으며 다시 견준다 */ } }
+        if (F.handle !== hd) return
         disconnect(true)
+        if (local && (await adopt(local, false, false, true))) { toast(tt('서버 연결을 끊었습니다. 이제 편집 내용은 이 HTML 파일에 저장됩니다.'), 5000); return }
         toast(tt('서버 연결을 끊었습니다. 이후 편집 내용은 이 브라우저에 임시로 보관되고, 다음에 열 때도 서버에 저절로 잇지 않습니다'), 5000)
       } }
         : { label: tt('파일 연결 끊기'), icon: '⛓', hint: hd.name, action: () => { disconnect(true); toast(tt('파일 연결을 끊었습니다')) } },
     hd.cloud && cloudAutoMenuItem(),
     ...cloudCopyMenuItems(),
+    ...(hd.dav ? mirrorMenuItems() : []),
   ].filter(Boolean), { keyboard: true, cls: 'conn-menu' })
 }
 
@@ -118,7 +147,9 @@ async function writeNow() {
   const rev = S.rev
   F.writing = true
   // 진행: 오래 걸리는 저장이면 상태 표시가 보낸 비율과 남은 시간을 보인다(sync-progress.js). 짧은 저장은 그대로 "저장 중…"
-  const prog = F.prog = saveTracker(renderStatus), onProgress = (sent, total) => prog.progress(sent, total)
+  // 연결이 끊겼다가(저장 · 읽기 실패) 다시 쓰는 것이면 상태 표시는 "동기화 중…"(syncingNow)이고, 클라우드 · 서버면 위쪽 띠에도 알린다(syncRetryBand)
+  const retry = !!F.error && !docTooBigErr(F.error) && !!handle.save
+  const prog = F.prog = saveTracker((t) => { if (retry && F.handle === handle) syncRetryBand(handle, t); renderStatus() }), onProgress = (sent, total) => prog.progress(sent, total)
   renderStatus()
   try {
     // 저장할 데이터: 작은 문서는 HTML 글 하나, 큰 문서는 Blob(문서 블록 + 자산 블록들 — 문자열 하나로 합치지 않는다)
@@ -141,10 +172,12 @@ async function writeNow() {
     F.shell = o.shell
     F.lastBody = o.body
     F.lastAssets = o.lastAssets
+    F.lastPlugins = o.pluginKey
     F.size = o.size
     F.error = null
     F.savedAt = new Date()
     if (S.rev === rev) { S.savedRev = rev; F.firstPending = 0; clearDraft() } // 쓰는 동안 들어온 변경은 다음 쓰기로(임시본도 그때 지운다)
+    if (mirrorRemote(handle)) mirrorCloudSaved() // 이 HTML 파일이 클라우드보다 앞서 있던 것을 걷는다(cloud-mirror.js)
     docSizeSeen(o.size) // 문서 하나에 담을 수 있는 크기에 가까우면 알린다(doc-split.js)
   } catch (err) {
     if (F.handle !== handle) return
@@ -177,6 +210,7 @@ async function writeNow() {
     F.writing = false
     prog.stop()
     if (F.prog === prog) F.prog = null
+    if (retry) syncRetryBandHide()
     renderStatus()
     if (F.handle === handle && !F.conflict && dirty() && !docTooBigErr(F.error)) scheduleWrite(F.error ? pace().retry : pace().again)
   }
@@ -191,6 +225,7 @@ async function diskChanged(handle, file) {
     const codeChanged = r.shell !== F.shell
     F.shell = r.shell
     F.stamp = stampOf(file)
+    if (plgFromDisk(r.plugins)) { toast(tt('파일의 플러그인이 바뀌었습니다'), 4000); return } // 다른 프로그램(코딩 에이전트 등)이 플러그인을 넣거나 뺐다(plugins-core.js)
     if (codeChanged) toast(tt('파일의 앱 코드가 바뀌었습니다. 새로고침하면 새 코드가 적용됩니다.'), 5000)
     return
   }
@@ -214,6 +249,7 @@ function applyDisk(incoming, r, file) {
   F.stamp = F.seen = stampOf(file)
   F.lastBody = r.body
   F.lastAssets = r.assets
+  plgFromDisk(r.plugins, true) // 플러그인도 그 파일의 것으로(plugins-core.js)
   F.size = (file && file.size) || 0
   F.conflict = null
   F.error = null
@@ -225,6 +261,7 @@ function applyDisk(incoming, r, file) {
   ui.scroller.scrollTop = scroll
   if (caret) focusEditable(caret.key, caret.offset)
   clearDraft()
+  mirrorSchedule() // 이 HTML 파일에도 함께 저장 중이면 불러온 내용을 쓴다(cloud-mirror.js)
 }
 function startPolling() { clearInterval(F.poll); F.poll = setInterval(pollDisk, pace().poll) }
 function pollDisk() {
@@ -273,8 +310,18 @@ function showConflict() {
     h('button', { class: 'primary', onclick: () => resolveConflict('mine') }, tt('내 버전으로 덮어쓰기'))])
 }
 // 위쪽 띠는 하나를 돌려 쓴다(임시본 · 충돌 · 클라우드 다시 잇기 …). kind로 지금 무엇을 묻는 띠인지 적어 둔다
-function showBanner(kind, children) { ui.banner.replaceChildren(...children.filter(Boolean)); ui.banner.dataset.kind = kind; ui.banner.hidden = false }
-function hideBanner() { if (ui.banner) { ui.banner.hidden = true; ui.banner.textContent = ''; delete ui.banner.dataset.kind } }
+// 클라우드에 잇는 띠(cloud-busy)가 걷히거나 다른 띠로 바뀌면 상태 표시의 "동기화 중…"도 거둔다(syncingNow)
+function showBanner(kind, children) {
+  const was = bannerKind()
+  ui.banner.replaceChildren(...children.filter(Boolean)); ui.banner.dataset.kind = kind; ui.banner.hidden = false
+  if (was === 'cloud-busy' && kind !== was) renderStatus()
+}
+function hideBanner() {
+  if (!ui.banner) return
+  const was = bannerKind()
+  ui.banner.hidden = true; ui.banner.textContent = ''; delete ui.banner.dataset.kind
+  if (was === 'cloud-busy') renderStatus()
+}
 const bannerKind = () => (ui.banner && !ui.banner.hidden && ui.banner.dataset.kind) || ''
 function resolveConflict(which) {
   return diskTask(async () => {

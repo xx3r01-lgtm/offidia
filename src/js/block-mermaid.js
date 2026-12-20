@@ -44,14 +44,6 @@ function mermaidPaint(view, text) {
   else view.replaceChildren(h('div', { class: 'mmd-msg' + (r.error ? ' err' : '') }, r.msg))
   if (mmdCdnOn() && text.trim()) void mmdCdnPaint(view, text)
 }
-function mermaidCdnItem() {
-  const on = mmdCdnOn()
-  return { label: on ? tt('Mermaid 온라인 렌더러 끄기') : tt('Mermaid 온라인 렌더러 켜기'), icon: '◇', hint: on ? tt('지금: CDN의 mermaid로 그림 (모든 문법)') : tt('지금: 내장 렌더러 (flowchart · sequence)'), action: () => {
-    lsSet(MMD_CDN_KEY, on ? null : true)
-    toast(on ? tt('Mermaid 다이어그램을 내장 렌더러로만 그립니다') : tt('온라인일 때 cdn.jsdelivr.net에서 mermaid를 불러와 그립니다. 다이어그램 내용은 밖으로 보내지 않습니다.'), 5000)
-    renderAll()
-  } }
-}
 let mmdLib = null
 function mmdLoad() {
   if (mmdLib) return mmdLib

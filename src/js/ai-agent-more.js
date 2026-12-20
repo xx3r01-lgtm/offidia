@@ -130,7 +130,8 @@ function aiDuplicate(src, subpages) {
     if (subpages) for (const k of childPages(p.id)) if (!k.tpl && !idMap.has(k.id)) walk(k, c.id)
     return c
   }
-  const copy = walk(src, src.parent, { title: tt('{name} (사본)', { name: src.title || tt('제목 없음') }) })
+  const copy = walk(src, src.parent)
+  setTitleInto(copy, src, tt('{name} (사본)', { name: '\u0001' })) // 서식 제목은 서식째(page-title.js)
   for (const c of out) for (const b of c.blocks) if (b.type === 'page' && idMap.has(b.page)) b.page = idMap.get(b.page)
   const d = pageDescendants(src.id), last = d.length ? d[d.length - 1] : src
   S.doc.pages.splice(S.doc.pages.indexOf(last) + 1, 0, ...out)
@@ -455,7 +456,7 @@ aiAddTools([
   },
   {
     name: 'press_button', label: tt('버튼 누르기'), icon: 'mouse-pointer-click', write: true,
-    description: 'Run a button as if the user clicked it: a button block on a page (page_id + block_id: its insert / new page / add row steps) or a button property of a database row (database_id + row_id + property: its edit / add page / icon steps). Confirm steps are skipped. Steps that open pages or links are not run; they are reported back.',
+    description: 'Run a button as if the user clicked it: a button block on a page (page_id + block_id: its insert / new page / add page / edit / icon steps) or a button property of a database row (database_id + row_id + property: its edit / add page / icon steps). Confirm steps are skipped. Steps that open pages or links are not run; they are reported back.',
     parameters: { type: 'object', properties: { page_id: { type: 'string' }, block_id: { type: 'string' }, database_id: { type: 'string' }, row_id: { type: 'string' }, property: { type: 'string' } } },
     prep(a, ctx) {
       if (str(a.database_id)) {
@@ -481,40 +482,15 @@ aiAddTools([
       if (i < 0 || pg.blocks[i].type !== 'button') throw aiErr('block_id must be a button block on that page.')
       const b = pg.blocks[i], acts = b.actions || []
       if (!acts.length) throw aiErr('This button has no steps.')
-      const skipped = acts.filter((x) => x.type === 'open' || x.type === 'url').map((x) => (x.type === 'url' ? `open link ${x.url}` : `open page ${x.page}`))
+      const opens = acts.filter((x) => x.type === 'open').length
       return {
-        title: tt('버튼 누르기'), target: `${aiQuote(pg)} · “${aiClip(b.label || tt('버튼'), 30)}”`, note: skipped.length ? tt('열기 단계 {n}개는 건너뜀', { n: skipped.length }) : undefined,
+        title: tt('버튼 누르기'), target: `${aiQuote(pg)} · “${aiClip(b.label || tt('버튼'), 30)}”`, note: opens ? tt('열기 단계 {n}개는 건너뜀', { n: opens }) : undefined,
         apply() {
-          const made = []
-          aiCommit(() => {
-            let below = 0
-            for (const x of acts) {
-              const blocks = pg.blocks, at = blocks.findIndex((q) => q.id === b.id), cur = blocks[at]
-              if (x.type === 'insert') {
-                const list = (x.blocks || []).map((q) => ({ ...cloneJson(q), id: uid('b') }))
-                aiTame(list, ctx)
-                for (const nb of list) setIndent(nb, indentOf(nb) + indentOf(cur))
-                if (x.where === 'above') blocks.splice(at, 0, ...list)
-                else { blocks.splice(subtreeEnd(blocks, at) + below, 0, ...list); below += list.length }
-              } else if (x.type === 'newpage') {
-                const parentId = x.parent && pageById(x.parent) ? x.parent : pg.id
-                const np = dbPageOf(parentId) ? newRowPage(parentId) : newPage('', parentId)
-                np.title = btnFill(x.title)
-                insertRowPage(parentId, np)
-                if (parentId === pg.id) { const lb = newBlock('page', { page: np.id }); setIndent(lb, indentOf(cur)); blocks.splice(subtreeEnd(blocks, at) + below++, 0, lb) }
-                made.push(np.id)
-              } else if (x.type === 'addrow' && dbPageOf(x.db)) {
-                const row = newRowPage(x.db)
-                row.title = btnFill(x.title)
-                insertRowPage(x.db, row)
-                autoOnAdd(x.db, row)
-                made.push(row.id)
-              }
-            }
-            aiStamp(pg)
-            dbCacheClear()
-          })
-          return { ok: true, page_id: pg.id, ...(made.length ? { created_page_ids: made } : null), ...(skipped.length ? { not_run: skipped } : null) }
+          const p = pageById(pg.id) || pg, cur = p.blocks.find((q) => q.id === b.id) || b // 승인을 기다리는 동안 문서가 바뀌었을 수 있다
+          const host = { ...btnBlockHost(p, cur), tame: (list) => aiTame(list, ctx) }
+          const r = btnRunQuiet(btnBlockDb(p), p, cur.actions || [], (fn) => aiCommit(() => { fn(); aiStamp(p) }), host)
+          const made = [...host.pages, ...r.made]
+          return { ok: true, page_id: p.id, ...(made.length ? { created_page_ids: made } : null), ...(r.notRun.length ? { not_run: r.notRun } : null), ...(r.skipped ? { skipped_steps: r.skipped } : null) }
         },
         done: () => tt('{button} 버튼 누름', { button: `“${aiClip(b.label || tt('버튼'), 20)}”` }),
         page: () => pg.id,

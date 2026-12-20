@@ -96,15 +96,17 @@ function fillMenu(items) {
       m.el.append(it.control)
       continue
     }
-    // 고른 상태는 오른쪽 ✓ 아이콘으로: it.checked, 또는 글 끝의 '  ✓'(예전 표기)
+    // 고른 상태는 오른쪽 ✓ 아이콘으로: it.checked, 또는 글 끝의 '  ✓'(예전 표기).
+    // 켜고 끄는 설정은 it.toggle(true · false): 오른쪽에 스위치(.tgl)를 둔다
     let label = it.label, checked = !!it.checked
     if (typeof label === 'string' && /\s+✓$/.test(label)) { label = label.replace(/\s+✓$/, ''); checked = true }
-    const hint = it.hint && shortcutLabel(it.hint)
-    const row = h('div', { class: 'item' + (it.danger ? ' danger' : '') + (it.off ? ' off' : ''), role: 'menuitem', 'aria-checked': checked ? 'true' : null,
+    const sw = 'toggle' in it, hint = it.hint && shortcutLabel(it.hint)
+    const row = h('div', { class: 'item' + (it.danger ? ' danger' : '') + (it.off ? ' off' : ''), role: sw ? 'menuitemcheckbox' : 'menuitem',
+      'aria-checked': sw ? String(!!it.toggle) : checked ? 'true' : null, 'aria-disabled': it.off ? 'true' : null,
       onmousedown: (e) => e.preventDefault(), onclick: () => { if (!it.off) pickMenu(idx) }, onmousemove: () => { if (m.active !== idx) setActive(idx) } },
     it.icon != null ? h('span', { class: 'ic' }, uiIcon(it.icon)) : null,
     h('span', { class: 'lb' }, label, hint ? h('small', { title: typeof hint === 'string' ? hint : null }, hint) : null),
-    checked ? h('span', { class: 'mk' }, svgIcon('check')) : null)
+    sw ? h('span', { class: 'tgl' + (it.toggle ? ' on' : '') }) : checked ? h('span', { class: 'mk' }, svgIcon('check')) : null)
     m.items.push({ ...it, row })
     m.el.append(row)
   }

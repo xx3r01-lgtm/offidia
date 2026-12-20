@@ -1,7 +1,7 @@
 // ---- 표 칸 범위 선택 ------------------------------------------------------------------
-// 노션처럼: 칸을 눌러 다른 칸까지 끌거나 Shift+클릭하면 칸 범위를 고른다. 고른 칸은
-//   Delete·Backspace 값 비우기 · Ctrl+C/X/V 복사·잘라내기·붙여넣기(탭으로 나눈 글) · 화살표로 옮기기(Shift: 넓히기) · Esc 해제,
-//   고른 칸을 다시 누르거나 Enter → 그 열의 고른 칸 전부를 한꺼번에 바꾼다(실행 취소 한 번).
+// 노션처럼: 칸을 눌러 다른 칸까지 끌거나 Shift+클릭하면 칸 범위를 고른다. 고른 칸은 옅게 칠하고, 처음 고른 칸(anchor)에만 테두리를 두른다.
+//   Delete·Backspace 값 비우기 · Ctrl+C/X/V 복사·잘라내기·붙여넣기(탭으로 나눈 글) · Ctrl+D 처음 칸 값으로 채우기 ·
+//   화살표로 옮기기(Shift: 넓히기) · Esc 해제. 노션처럼 Enter는 처음 칸 하나만, 고른 칸을 누르면 그 칸 하나만 편집한다(범위는 풀린다).
 // 행 선택(DBSEL)처럼 화면 상태라 문서에 넣지 않는다. 행 선택·블록 선택과는 하나만 켜진다.
 const CSEL = { db: '', lk: '', inPage: true, anchor: null, focus: null } // anchor·focus: { row, prop }
 let cselLast = null // 마지막으로 누른 칸: Shift+클릭 범위의 시작점 { db, lk, inPage, row, prop }
@@ -56,21 +56,15 @@ function cselClear() {
   return true
 }
 function paintCellSel() {
-  for (const el of document.querySelectorAll('.db-td.csel')) el.classList.remove('csel', 'ct', 'cb', 'cl', 'cr')
+  for (const el of document.querySelectorAll('.db-td.csel')) el.classList.remove('csel', 'ca')
   for (const el of document.querySelectorAll('.db-table.has-csel')) el.classList.remove('has-csel')
   if (!cselOn()) return
   const r = S.mode === 'edit' && cselRange()
   if (!r) { CSEL.anchor = CSEL.focus = null; return } // 보기를 바꿨거나 행이 걸러졌다
   r.body.classList.add('has-csel')
-  r.trs.forEach((tr, i) => r.props.forEach((pid, j) => {
-    const td = cselCell(tr, pid)
-    if (!td) return
-    td.classList.add('csel')
-    if (!i) td.classList.add('ct')
-    if (i === r.trs.length - 1) td.classList.add('cb')
-    if (!j) td.classList.add('cl')
-    if (j === r.props.length - 1) td.classList.add('cr')
-  }))
+  for (const tr of r.trs) for (const pid of r.props) cselCell(tr, pid)?.classList.add('csel')
+  // 노션처럼 범위 둘레가 아니라 처음 고른 칸에만 테두리(Enter · Ctrl+D가 이 칸을 쓴다)
+  cselCell(r.trs.find((tr) => tr.dataset.row === CSEL.anchor.row), CSEL.anchor.prop)?.classList.add('ca')
 }
 /** 보기를 다시 그린 뒤(본문이 문서에 붙은 다음) 고른 칸을 다시 칠한다 */
 function queueCellPaint() {
@@ -96,10 +90,10 @@ function bindCellSel() {
 function cselMouseDown(e) {
   if (e.button !== 0 || !e.target.closest) return
   const t = e.target
-  if (t.closest('.dbpop, .menu, .modal-back')) return // 일괄 편집 팝오버·메뉴 안
+  if (t.closest('.dbpop, .menu, .modal-back')) return // 칸 편집 팝오버·메뉴 안
   const td = S.mode === 'edit' ? t.closest(CELL_SEL) : null
-  const inSel = !!(td && td.classList.contains('csel'))
-  if (!td || t.closest('a, button, input, textarea, select')) { if (!inSel) cselClear(); return }
+  // 칸의 복사 단추(.db-copy — 칸에 올리면 뜬다)는 칸으로 친다: 거기서 눌러 다른 칸으로 끌어도 범위가 잡히고, 제자리에서 떼면 복사(클릭)
+  if (!td || t.closest('a, button:not(.db-copy), input, textarea, select')) { cselClear(); return }
   const root = td.closest('.db'), key = cselKeyOf(root), at = { row: td.dataset.row, prop: td.dataset.prop }
   if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault()
@@ -109,7 +103,7 @@ function cselMouseDown(e) {
     cselSet(key, from, at)
     return
   }
-  if (!inSel) cselClear() // 고른 칸 안을 누르면 그대로 둔다: 떼면 일괄 편집(bindValueCell → cselBulkClick)
+  cselClear() // 노션처럼 고른 칸 안을 눌러도 범위를 푼다: 떼면 누른 칸 하나만 편집(bindValueCell)
   cselLast = { ...key, ...at }
   cselWatchDrag(e, key, at)
 }
@@ -156,28 +150,22 @@ function cselWatchDrag(e, key, at) {
   window.addEventListener('mouseup', up, true)
 }
 
-// ---- 일괄 편집 ----
-/** 고른 칸을 눌렀을 때(bindValueCell): 고른 줄이 둘 이상이면 그 열을 한꺼번에 바꾼다. 처리했으면 true. */
-function cselBulkClick(cell) {
-  if (!cell.classList.contains('csel')) return false
-  const r = cselRange()
-  if (!r) return false
-  const ids = cselRowIds(r)
-  if (ids.length < 2) { cselClear(); return false }
-  cselBulkEdit(cell, ids)
-  return true
-}
-const BULK_POP_TYPES = new Set(['select', 'multi_select', 'status', 'person', 'date', 'relation', 'files'])
-function cselBulkEdit(cell, ids) {
-  const dbId = CSEL.db, propId = cell.dataset.prop, dbp = dbPageOf(dbId), p = dbp && propById(dbp, propId)
-  if (!p || !editableProp(p)) return
-  if (p.type === 'checkbox') { // 누른 칸의 반대로 모두 맞춘다
-    const row = pageById(cell.dataset.row), on = !(row && propVal(row, p))
-    dbCommit(() => { const q = propById(dbPageOf(dbId), propId); if (q) for (const id of ids) { const r = pageById(id); if (r) setPropVal(r, q, on) } })
-    return
-  }
-  if (!BULK_POP_TYPES.has(p.type)) { editCell(dbId, cell.dataset.row, propId, cell, { rows: ids }); return } // 글자류: 칸 안 입력
-  openBulkValue(propId, cell.getBoundingClientRect(), { db: dbId, rows: () => ids.map(pageById).filter(Boolean) })
+// ---- 값 바꾸기 ----
+/** Ctrl+D(노션처럼): 고른 범위의 다른 칸을 처음 고른 칸(anchor) 줄의 값으로 채운다. 열마다 따로, 실행 취소 한 번. */
+function cselFillFromAnchor(r) {
+  const dbId = CSEL.db, dbp = dbPageOf(dbId), src = pageById(CSEL.anchor.row)
+  const ids = cselRowIds(r).filter((id) => id !== CSEL.anchor.row)
+  const props = dbp ? r.props.map((id) => propById(dbp, id)).filter((p) => p && editableProp(p) && p.type !== 'button') : []
+  if (!src || !ids.length || !props.length) return
+  dbCommit(() => {
+    const d = dbPageOf(dbId)
+    for (const p0 of props) {
+      const p = propById(d, p0.id)
+      if (!p) continue
+      const v = propVal(src, p) ?? null
+      for (const id of ids) { const row = pageById(id); if (row) setPropVal(row, p, v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v) }
+    }
+  })
 }
 const emptyValOf = (p) => (p.type === 'title' ? '' : ['multi_select', 'person', 'relation', 'files'].includes(p.type) ? [] : null)
 function cselClearValues(r) {
@@ -204,6 +192,7 @@ function cselKeydown(e) {
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
     const low = k.length === 1 ? k.toLowerCase() : k
     if (low === 'c' || low === 'x' || low === 'v') { if (document.activeElement !== sink) focusSink(); return true } // 기본 동작 → copy·cut·paste 이벤트
+    if (low === 'd') { e.preventDefault(); cselFillFromAnchor(r); return true }
     if (low === 'a') { // 표의 모든 칸
       e.preventDefault()
       const last = r.allTrs[r.allTrs.length - 1]
@@ -216,12 +205,10 @@ function cselKeydown(e) {
   switch (k) {
     case 'Escape': e.preventDefault(); cselClear(); return true
     case 'Delete': case 'Backspace': e.preventDefault(); cselClearValues(r); return true
-    case 'Enter': {
+    case 'Enter': { // 노션처럼 여러 칸을 골랐어도 처음 고른 칸 하나만 편집한다
       e.preventDefault()
       const tr = r.trs.find((x) => x.dataset.row === CSEL.anchor.row), cell = cselCell(tr, CSEL.anchor.prop)
       if (!cell) return true
-      const ids = cselRowIds(r)
-      if (ids.length > 1) { cselBulkEdit(cell, ids); return true }
       const dbId = CSEL.db
       cselClear()
       editCell(dbId, cell.dataset.row, cell.dataset.prop, cell)
@@ -263,11 +250,13 @@ function cselPasteEvent(e) {
   const text = e.clipboardData.getData('text/plain')
   if (text) cselPaste(text, r)
 }
-/** 붙여넣기: 값 하나면 고른 칸 전부에, 여러 칸이면 고른 범위의 왼쪽 위부터 채운다(보이는 행·열까지만). */
+/** 붙여넣기: 값 하나면 고른 칸 전부에, 여러 칸이면 고른 범위의 왼쪽 위부터 채운다(보이는 열, 표의 행까지만).
+ *  불러오기 제한으로 아래 행이 가려져 있으면 붙일 줄 수만큼 먼저 불러온다(가려진 행을 건너뛰고 다음 그룹에 붙지 않게). */
 function cselPaste(text, r) {
   const dbId = CSEL.db, key = cselKey()
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((l) => l.split('\t'))
   const one = lines.length === 1 && lines[0].length === 1
+  if (!one) r = cselLoadFor(r, lines.length) || r
   const nr = one ? r.trs.length : Math.min(lines.length, r.allTrs.length - r.r0)
   const nc = one ? r.props.length : Math.min(Math.max(...lines.map((l) => l.length)), r.allProps.length - r.c0)
   const rows = r.allTrs.slice(r.r0, r.r0 + nr).map((tr) => tr.dataset.row), props = r.allProps.slice(r.c0, r.c0 + nc)
@@ -284,4 +273,16 @@ function cselPaste(text, r) {
     })
   })
   cselSet(key, { row: rows[0], prop: props[0] }, { row: rows[rows.length - 1], prop: props[props.length - 1] })
+}
+/** count줄을 붙일 자리 사이에 "더 불러오기"(db-render.js loadMoreRow)가 있으면 — 그룹 끝에서 가려진 행을 건너뛰거나 표 끝에서 잘리지 않게 —
+ *  그 단추들을 count개만큼 넓혀 다시 그린다. 돌려줌: 새 본문의 범위(넓힐 것이 없으면 null) */
+function cselLoadFor(r, count) {
+  const F = Node.DOCUMENT_POSITION_FOLLOWING, start = r.allTrs[r.r0], over = r.r0 + count > r.allTrs.length
+  const end = r.allTrs[Math.min(r.r0 + count, r.allTrs.length) - 1]
+  const hit = Array.from(r.body.querySelectorAll('.db-load-more'))
+    .filter((b) => b._load && start.compareDocumentPosition(b) & F && (over || !(end.compareDocumentPosition(b) & F)))
+  if (!hit.length) return null
+  for (const b of hit) DB_LOAD.set(b._load.key, b._load.n + count)
+  refreshDb(CSEL.db, true)
+  return cselRange()
 }

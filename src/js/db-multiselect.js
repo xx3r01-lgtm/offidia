@@ -246,8 +246,10 @@ function openBulkValue(propId, rect, src = { db: DBSEL.db, rows: selRows }) {
     } else if (p.type === 'date') {
       // 시작만 넣으면 하루, 끝도 넣으면 기간('시작/끝'). 끝을 쓰려면 끝을 먼저 넣고 시작을 고른다(시작을 고르는 순간 적용된다)
       const inp = h('input', { type: 'date', class: 'dq', 'aria-label': tt('날짜(시작)') }), end = h('input', { type: 'date', class: 'dq dq-end', 'aria-label': tt('끝 날짜(선택)'), title: tt('끝 날짜(선택) — 기간으로 넣으려면 먼저 고르세요') })
-      const put = () => { if (inp.value) apply((row, q) => setPropVal(row, q, inp.value + (end.value && end.value > inp.value ? '/' + end.value : ''))) }
-      inp.addEventListener('change', put)
+      const put = () => { if (DATE_RE.test(inp.value)) apply((row, q) => setPropVal(row, q, inp.value + (end.value && end.value > inp.value ? '/' + end.value : ''))) }
+      // 달력에서 고르면 바로, 글자로 치면 Enter(또는 단추)에서 — 칠 때는 한 칸마다 change 가 나서 연도 첫 자리("0002년")가 모든 행에 들어갔다
+      inp.addEventListener('change', (e) => { if (!dtTyped(e)) put() })
+      for (const x of [inp, end]) x.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); put() } })
       box.append(inp, h('label', { class: 'row to' }, h('span', { class: 'lb' }, tt('끝(선택)')), end, popBtn(tt('기간 적용'), put)), popBtn(tt('오늘'), () => apply((row, q) => setPropVal(row, q, ymd(new Date())))))
     } else {
       box.append(textInput(tt('값을 입력하고 Enter'), (val) => apply((row, q) => setPropVal(row, q, q.type === 'title' ? val : fromText(q, val)))))

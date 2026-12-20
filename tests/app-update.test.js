@@ -37,8 +37,14 @@ async function setup({ kind = 'full', auto = true, picker = false } = {}) {
   return { browser, ctx, page, errs, file, srv }
 }
 const badge = (page) => page.evaluate(() => { const b = document.querySelector('.topbar .upd-badge'); return b && { hidden: b.hidden, text: b.textContent, title: b.title } })
-const modalText = (page) => page.locator('.modal').innerText()
-const openMore = async (page) => { await page.click('.ws-name'); await page.waitForSelector('.menu') }
+const modalText = (page) => page.locator('.modal').last().innerText() // 맨 위의 대화상자(설정 창에서 열면 그 위에 뜬다)
+// 설정 창 › 정보 · 업데이트(이미 떠 있으면 그대로). 업데이트 대화상자는 설정 창 위에 뜨고, 닫아도 설정 창은 남는다
+const openAbout = async (page) => {
+  if (!(await page.$('.modal.st'))) { await page.click('.ws-actions .ws-settings'); await page.waitForSelector('.modal.st') }
+  await page.click('.st-item[data-page="about"]')
+}
+const checkUpdate = async (page) => { await openAbout(page); await page.click('.st-row[data-key="version"] button:has-text("업데이트 확인")') }
+const closeSettings = async (page) => { if (await page.$('.modal.st')) { await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' }) } }
 
 ;(async () => {
   ok(CUR && /^\d+\.\d+\.\d+/.test(CUR), '빌드에 APP_VERSION 줄이 있다', CUR)
@@ -62,6 +68,32 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     await T.browser.close()
   }
 
+  // ---- 포크(다른 저장소에서 릴리즈하는 offidia)의 확인 결과는 읽지 않는다 ----
+  // file:// 로 연 HTML들은 localStorage를 함께 쓴다. 옛 키 offidia:update 는 저장소를 가리지 않아 포크의 결과가 섞였다
+  {
+    const T = await setup({ auto: false })
+    const { page } = T
+    const rec = (repo) => ({ at: Date.now(), tag: 'v9.9.9', version: '9.9.9', name: 'fork', notes: '', url: `https://github.com/${repo}/releases/tag/v9.9.9`, published: '' })
+    await page.evaluate((r) => {
+      localStorage.setItem('offidia:update', JSON.stringify(r)) // 옛 키: 옛 빌드 · 키를 바꾸지 않은 포크가 쓴다
+      localStorage.setItem('offidia:update:someone/fork', JSON.stringify(r))
+    }, rec('someone/fork'))
+    await page.reload(); await page.waitForFunction(() => !!window.offidia)
+    ok((await badge(page)).hidden, '다시 열 때: 다른 저장소의 새 버전으로 배지를 띄우지 않는다')
+    // 열려 있는 동안 다른 창이 쓰면(storage 이벤트): 다른 저장소의 키는 무시, 이 저장소의 키는 반영
+    const p2 = await T.ctx.newPage()
+    await p2.goto(H.url(T.file)); await p2.waitForFunction(() => !!window.offidia)
+    await p2.evaluate((r) => { localStorage.setItem('offidia:update', JSON.stringify({ ...r, at: Date.now() + 1 })); localStorage.setItem('offidia:update:someone/fork', JSON.stringify({ ...r, at: Date.now() + 1 })) }, rec('someone/fork'))
+    await page.waitForTimeout(500)
+    ok((await badge(page)).hidden, '다른 창: 다른 저장소의 결과로는 배지가 뜨지 않는다')
+    await p2.evaluate((r) => localStorage.setItem('offidia:update:cr545l/offidia', JSON.stringify(r)), rec('cr545l/offidia'))
+    await page.waitForSelector('.topbar .upd-badge:not([hidden])', { timeout: 3000 })
+    ok(true, '다른 창: 이 저장소의 결과는 배지로 반영된다')
+    eq('GitHub에는 묻지 않았다(자동 확인 꺼짐)', T.srv.hits.api, 0)
+    ok(!T.errs.length, '콘솔 오류 없음', T.errs)
+    await T.browser.close()
+  }
+
   // ---- 자동 확인 → 배지 → 내려받기 (파일에 쓸 수 없는 브라우저) ----
   {
     const T = await setup()
@@ -70,7 +102,7 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     let b = await badge(page)
     ok(b.text.includes('9.9.9') && b.title.includes('9.9.9'), '새 릴리즈가 있으면 상단에 배지', b)
     eq('확인 요청은 한 번', srv.hits.api, 1)
-    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('offidia:update')))
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('offidia:update:cr545l/offidia')))
     ok(saved.version === '9.9.9' && saved.tag === 'v9.9.9' && saved.notes.includes('버그 수정') && saved.at > 0, '확인 결과를 저장한다', saved)
 
     // 다시 열면: 12시간 안이라 묻지 않고 저장된 결과로 바로 배지
@@ -79,10 +111,11 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     await page.waitForTimeout(5000)
     eq('12시간 안에는 다시 묻지 않는다', srv.hits.api, 1)
 
-    // 더 보기 메뉴에도 보인다
-    await openMore(page)
-    ok(await page.locator('.menu .item:has-text("새 버전으로 업데이트")').count() === 1, '⋯ 메뉴: 새 버전으로 업데이트…')
-    await page.keyboard.press('Escape')
+    // 설정 창에도 보인다
+    await openAbout(page)
+    const row = await page.locator('.st-row[data-key="version"]').innerText()
+    ok(row.includes('새 버전 9.9.9이 있습니다') && await page.locator('.st-row[data-key="version"] button.primary:has-text("업데이트…")').count() === 1, '설정 창: 새 버전과 업데이트… 단추', row)
+    await closeSettings(page)
 
     // 배지를 누르면 노트 · 안내 · 내려받기
     await page.evaluate(() => window.offidia.loadDoc({ ...window.offidia.doc(), title: '업데이트 시험 노트' }))
@@ -92,35 +125,36 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     ok(m.includes('새 버전 9.9.9') && m.includes(`지금 버전 ${CUR} → 새 버전 9.9.9`) && m.includes('새 기능') && m.includes('버그 수정') && !m.includes('- 새 기능') && m.includes('내려받습니다'), '대화상자: 버전 · 릴리즈 노트 · 내려받기 안내', m)
     eq('릴리즈 노트: 목록 줄은 점으로', await page.locator('.modal .upd-notes .upd-li').allInnerTexts(), ['새 기능', '버그 수정'])
     ok(await page.locator('.modal .upd-auto input').isChecked(), '자동 확인 켜짐이 보인다')
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary:has-text("새 버전 내려받기")')])
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary:has-text("새 버전 사본 다운로드")')])
     const out = fs.readFileSync(await dl.path(), 'utf8')
     eq('내려받은 파일 이름 = 이 파일 이름', dl.suggestedFilename(), 'offidia.html')
     ok(out.includes("\nconst APP_VERSION = '9.9.9'"), '내려받은 파일은 새 앱')
     eq('내려받은 파일의 문서 = 지금 문서', docBlock(out), await page.evaluate(() => window.offidia.docText()))
     ok(out.includes('<title>업데이트 시험 노트</title>'), '<title>도 지금 문서 제목')
-    await page.waitForSelector('.modal h2:text-is("새 버전을 내려받았습니다")')
+    await page.waitForSelector('.modal h2:text-is("새 버전 사본을 내려받았습니다")')
     await page.click('.modal .acts button.primary')
     eq('raw 요청 한 번', srv.hits.raw, 1)
 
-    // 받은 파일로: offidia가 아닌 파일 → 알림, 새 버전 파일 → 확인 → 내려받기
+    // 새 버전 파일 직접 고르기(단추 줄이 아니라 아래 안내 줄의 링크): offidia가 아닌 파일 → 알림, 새 버전 파일 → 확인 → 내려받기
     const junk = H.tmp('junk.html'); fs.writeFileSync(junk, '<!DOCTYPE html><title>x</title>')
     const newer = H.tmp('new', 'offidia.html'); fs.mkdirSync(require('path').dirname(newer), { recursive: true }); fs.writeFileSync(newer, withVersion('9.9.9'))
     await page.click('.topbar .upd-badge'); await page.waitForSelector('.modal')
-    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .acts button:has-text("받은 파일로")')])
+    ok(/GitHub에서 받지 못할 때는/.test(await page.textContent('.modal .upd-alt')), '직접 고르기는 언제 쓰는지 한 줄로 알린다', await page.textContent('.modal .upd-alt'))
+    let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .upd-alt .sc-link:has-text("새 버전 파일 직접 고르기")')])
     await fc.setFiles(junk)
     await page.waitForFunction(() => /offidia 파일이 아닙니다/.test((document.querySelector('.toast') || {}).textContent || ''))
-    ok(true, '받은 파일이 offidia가 아니면 알린다')
+    ok(true, '고른 파일이 offidia가 아니면 알린다')
     await page.click('.topbar .upd-badge'); await page.waitForSelector('.modal')
-    ;[fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .acts button:has-text("받은 파일로")')])
+    ;[fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .upd-alt .sc-link')])
     await fc.setFiles(newer)
-    await page.waitForSelector('.modal h2:text-is("받은 파일로 업데이트")')
+    await page.waitForSelector('.modal h2:text-is("고른 파일로 업데이트")')
     m = await modalText(page)
     ok(m.includes(`지금 버전 ${CUR} → 고른 파일 9.9.9`), '고른 파일의 버전을 보인다', m)
     const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary')])
     const out2 = fs.readFileSync(await dl2.path(), 'utf8')
-    ok(out2.includes("\nconst APP_VERSION = '9.9.9'") && docBlock(out2) === await page.evaluate(() => window.offidia.docText()), '받은 파일 + 지금 문서로 내려받는다')
-    await page.waitForSelector('.modal h2:text-is("새 버전을 내려받았습니다")'); await page.click('.modal .acts button.primary')
-    eq('받은 파일로 할 때는 네트워크로 받지 않는다', srv.hits.raw, 1)
+    ok(out2.includes("\nconst APP_VERSION = '9.9.9'") && docBlock(out2) === await page.evaluate(() => window.offidia.docText()), '고른 파일 + 지금 문서로 내려받는다')
+    await page.waitForSelector('.modal h2:text-is("새 버전 사본을 내려받았습니다")'); await page.click('.modal .acts button.primary')
+    eq('직접 고른 파일로 할 때는 네트워크로 받지 않는다', srv.hits.raw, 1)
 
     // 자동 확인 끄기
     await page.click('.topbar .upd-badge'); await page.waitForSelector('.modal')
@@ -136,19 +170,18 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     const T = await setup({ auto: false })
     const { page, srv } = T
     srv.rel = { status: 200, json: release('v' + CUR) }
-    await openMore(page)
-    await page.click('.menu .item:has-text("업데이트 확인")')
+    await checkUpdate(page)
     await page.waitForSelector('.modal h2:text-is("업데이트")')
     let m = await modalText(page)
     ok(m.includes('최신 버전을 쓰고 있습니다') && m.includes(`지금 버전 ${CUR}`) && m.includes('마지막 확인'), '최신이면 그렇게 알린다', m)
     ok((await badge(page)).hidden, '같은 버전이면 배지가 없다')
     srv.rel = { status: 404 }
     await page.click('.modal .acts button:has-text("다시 확인")')
-    await page.waitForFunction(() => /아직 올라온 릴리즈가 없습니다/.test((document.querySelector('.modal') || {}).textContent || ''))
+    await page.waitForFunction(() => /아직 올라온 릴리즈가 없습니다/.test(([...document.querySelectorAll('.modal')].pop() || {}).textContent || ''))
     ok(true, '릴리즈가 없으면(404) 그렇게 알린다')
     srv.rel = { status: 403, json: { message: 'API rate limit exceeded' } }
     await page.click('.modal .acts button:has-text("다시 확인")')
-    await page.waitForFunction(() => /요청 한도/.test((document.querySelector('.modal') || {}).textContent || ''))
+    await page.waitForFunction(() => /요청 한도/.test(([...document.querySelectorAll('.modal')].pop() || {}).textContent || ''))
     ok(true, '요청 한도(403)는 까닭을 알린다')
     eq('손으로 한 확인 수', srv.hits.api, 3)
     await page.keyboard.press('Escape')
@@ -156,13 +189,14 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     // 받은 파일의 버전이 릴리즈와 다르거나, 태그에 offidia.html이 없으면 쓰지 않고 알린다
     srv.rel = { status: 200, json: release('v9.9.9') }
     srv.raw['v9.9.9'] = withVersion('9.9.8')
-    await openMore(page); await page.click('.menu .item:has-text("업데이트 확인")')
+    await checkUpdate(page)
     await page.waitForSelector('.modal h2:text-is("새 버전 9.9.9")')
     await page.click('.modal .acts button.primary')
     await page.waitForSelector('.modal h2:text-is("업데이트하지 못했습니다")')
     ok((await modalText(page)).includes('버전(9.9.8)이 릴리즈(9.9.9)와 다릅니다'), '버전이 다르면 멈춘다')
     await page.click('.modal .acts button:has-text("닫기")')
     delete srv.raw['v9.9.9']
+    await closeSettings(page)
     await page.click('.topbar .upd-badge'); await page.waitForSelector('.modal'); await page.click('.modal .acts button.primary')
     await page.waitForSelector('.modal h2:text-is("업데이트하지 못했습니다")')
     ok((await modalText(page)).includes('offidia.html이 없습니다'), '태그에 파일이 없으면(404) 알린다')
@@ -190,11 +224,11 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     await page.evaluate(() => window.offidia.setMode('edit')); await page.waitForSelector('body.editing')
     // 저장 안 된 변경이 있는 채로 업데이트해도 그 변경까지 담긴다
     await page.evaluate(() => { const d = window.offidia.doc(); d.pages.push({ id: 'p-upd', title: '업데이트 뒤에도 남을 페이지', icon: '', parent: null, blocks: [{ id: 'b-upd', type: 'p', html: '내용' }] }); window.offidia.loadDoc(d) })
-    await openMore(page); await page.click('.menu .item:has-text("업데이트 확인")')
+    await checkUpdate(page)
     await page.waitForSelector('.modal h2:text-is("새 버전 9.9.9")')
     ok((await modalText(page)).includes('앱 부분을 새 버전으로 바꿉니다'), '연결된 파일이면 그 파일을 바꾼다고 안내')
     eq('연결된 파일: 단추 순서 · 파란 단추는 적용', await page.$$eval('.modal .acts button', (bs) => bs.map((b) => b.textContent.trim() + (b.classList.contains('primary') ? ' (primary)' : ''))),
-      ['받은 파일로…', '취소', '새 버전 내려받기', '적용 (primary)'])
+      ['취소', '새 버전 사본 다운로드', '적용 (primary)'])
     await Promise.all([page.waitForEvent('load'), page.click('.modal .acts button.primary:has-text("적용")')])
     await page.waitForFunction(() => !!window.offidia)
     eq('다시 열린 앱의 버전', await page.evaluate(() => window.offidia.version), '9.9.9')
@@ -207,7 +241,7 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     await T.browser.close()
   }
 
-  // ---- 파일에 바로 쓸 수 없지만 파일 선택 창이 있을 때(새 문서): [취소] [새 버전 내려받기] [적용] → 덮어쓸 파일을 골라 바로 바꾼다 ----
+  // ---- 파일에 바로 쓸 수 없지만 파일 선택 창이 있을 때(새 문서): [취소] [새 버전 사본 다운로드] [적용] → 덮어쓸 파일을 골라 바로 바꾼다 ----
   {
     const T = await setup({ kind: 'full+hook', auto: false, picker: true })
     const { page, srv } = T
@@ -224,23 +258,24 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
     await page.evaluate(() => window.__ev('void startNewDocument()'))
     await page.click('.modal .acts button.primary:has-text("빈 문서에서 시작")')
     await page.waitForSelector('.modal', { state: 'detached' })
-    await openMore(page); await page.click('.menu .item:has-text("업데이트 확인")')
+    await checkUpdate(page)
     await page.waitForSelector('.modal h2:text-is("새 버전 9.9.9")')
     const acts = () => page.$$eval('.modal .acts button', (bs) => bs.map((b) => b.textContent.trim() + (b.classList.contains('primary') ? ' (primary)' : '')))
-    eq('단추 순서 · 파란 단추는 적용', await acts(), ['받은 파일로…', '취소', '새 버전 내려받기', '적용 (primary)'])
+    eq('단추 순서 · 파란 단추는 적용', await acts(), ['취소', '새 버전 사본 다운로드', '적용 (primary)'])
     ok((await modalText(page)).includes('“적용”은 고른 offidia 파일을 바로 새 버전으로 바꿉니다'), '적용 안내')
-    // 받은 파일로 … 도 같은 순서
+    // 새 버전 파일 직접 고르기 … 도 같은 순서
     const newer = H.tmp('new2', 'offidia.html'); fs.mkdirSync(require('path').dirname(newer), { recursive: true }); fs.writeFileSync(newer, withVersion('9.9.9'))
-    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .acts button:has-text("받은 파일로")')])
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.modal .upd-alt .sc-link')])
     await fc.setFiles(newer)
-    await page.waitForSelector('.modal h2:text-is("받은 파일로 업데이트")')
-    eq('받은 파일로: 단추 순서', await acts(), ['취소', '새 버전 내려받기', '적용 (primary)'])
+    await page.waitForSelector('.modal h2:text-is("고른 파일로 업데이트")')
+    eq('고른 파일로: 단추 순서', await acts(), ['취소', '새 버전 사본 다운로드', '적용 (primary)'])
     await page.click('.modal .acts button:has-text("취소")')
+    await closeSettings(page)
     // 적용: 고른 파일에 다른 문서가 들어 있으면 묻고, 덮어쓰면 새 앱 + 지금 문서로 쓴다
     await page.click('.topbar .upd-badge'); await page.waitForSelector('.modal h2:text-is("새 버전 9.9.9")')
     await page.click('.modal .acts button.primary:has-text("적용")')
     await page.waitForSelector('.modal h2:text-is("다른 문서가 들어 있는 파일입니다")')
-    await page.click('.modal .acts button:has-text("지금 화면으로 파일 덮어쓰기")')
+    await page.click('.modal .sc-side[data-side="screen"] .sc-choose')
     await page.waitForSelector('.modal h2:text-is("새 버전으로 바꿨습니다")')
     const disk = fs.readFileSync(target, 'utf8')
     ok(disk.includes("\nconst APP_VERSION = '9.9.9'") && docBlock(disk) === await page.evaluate(() => window.offidia.docText()), '고른 파일 = 새 앱 + 지금 문서')
@@ -267,7 +302,7 @@ const openMore = async (page) => { await page.click('.ws-name'); await page.wait
       window.__ev("F.handle = { kind: 'file', cloud: 'dropbox', name: '클라우드.html' }") // 저장 대상은 클라우드(가짜): 업데이트는 그 연결을 건드리지 않는다
     })
     const before = await page.evaluate(() => window.offidia.docText())
-    await openMore(page); await page.click('.menu .item:has-text("업데이트 확인")')
+    await checkUpdate(page)
     await page.waitForSelector('.modal h2:text-is("새 버전 9.9.9")')
     ok((await modalText(page)).includes('“적용”을 누르고 지금 열려 있는 이 파일을 고르면 그 자리에서 새 버전으로 바꿉니다'), '클라우드: 이 파일을 고르라고 안내')
     await Promise.all([page.waitForEvent('load'), page.click('.modal .acts button.primary:has-text("적용")')])

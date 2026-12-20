@@ -35,7 +35,8 @@ function dropPeek() {
   const top = p.hostSc.scrollTop
   moPeekOut(p.el) // 움직임: 창이 그 자리에서 사라진다
   if (p.mode === 'side') moDrawerSpace(p.el, ui.scroller, false)
-  p.split.replaceWith(ui.scroller)
+  moveNode(p.split.parentNode, ui.scroller, p.split) // 편집 영역 안의 틀(동영상 · 플러그인)이 다시 뜨지 않게 옮긴다
+  p.split.remove()
   return top
 }
 function closePeek() {
@@ -90,8 +91,8 @@ function mountPeek() {
   const w = Number(lsGet(PEEK_W, 0))
   if (w) P.el.style.setProperty('--peek-w', w + 'px')
   const top = ui.scroller.scrollTop
-  ui.scroller.replaceWith(P.split)
-  box.append(ui.scroller)
+  ui.scroller.before(P.split)
+  moveNode(box, ui.scroller) // 편집 영역 안의 틀(동영상 · 플러그인)이 다시 뜨지 않게 옮긴다
   if (P.mode === 'side') moDrawerSpace(P.el, ui.scroller, true)
   P.hostSc.scrollTop = top
   P.hostTop = top
@@ -172,7 +173,7 @@ changeHooks.push(() => {
       const d = dbPageOf(row.parent), b = el.querySelector(':scope > .db-body')
       if (!d || !b) continue
       const keep = Array.from(b.querySelectorAll('.db-table, .tl-scroll, .db-board')).concat(b).map((x) => x.scrollLeft)
-      const nb = renderDbBody(d, activeView(d, (el._opts || {}).lk), S.mode === 'edit')
+      const nb = renderDbBody(d, activeView(d, (el._opts || {}).lk), S.mode === 'edit', el._opts)
       b.replaceWith(nb)
       Array.from(nb.querySelectorAll('.db-table, .tl-scroll, .db-board')).concat(nb).forEach((x, i) => { if (keep[i]) x.scrollLeft = keep[i] })
     }

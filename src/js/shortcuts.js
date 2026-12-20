@@ -24,6 +24,8 @@ function globalShortcut(e) {
   if (shift && c === 'KeyU') return hit(goParent, true)
   if ((shift || alt) && c === 'KeyL') return hit(toggleTheme) // Ctrl+Alt+L: Edge가 Ctrl+Shift+L(붙여넣고 검색)을 가져갈 때
   if (shift && c === 'Slash') return hit(openShortcutHelp, true)
+  if (alt && c === 'KeyE') return hit(() => { if (!e.repeat) toggleEditMode() }) // 편집 ↔ 보기. 누른 채로 되풀이되는 키는 무시한다
+  if (plain && c === 'Comma') return hit(() => openSettings(), true) // 노션 데스크톱 앱과 같은 키
   if (alt && c === 'KeyT') return hit(toggleAllToggles, true)
   if (alt && X_SHORTCUT[c]) return hit(X_SHORTCUT[c], true) // 버전 기록 · 지금 버전 저장
   if (plain && c === 'KeyJ') return hit(aiChatToggle, true) // AI 채팅 (노션과 같은 키)
@@ -42,12 +44,20 @@ function globalShortcut(e) {
   }
   return false
 }
+/** Ctrl+Alt+E: 상단 "✏️ 편집" / "완료" 단추와 같다(보기 → 편집은 연결 · 권한도 묻고, 편집 → 보기는 남은 변경을 저장한다).
+ *  단추를 누를 때처럼 포커스를 먼저 놓는다: 조합 중인 글자가 확정되고, 열린 칸 · 문서 이름 바꾸기가 blur로 마무리된다. */
+function toggleEditMode() {
+  const a = document.activeElement
+  if (a && a !== document.body) a.blur()
+  return S.mode === 'edit' ? exitEdit() : enterEdit()
+}
 const SHORTCUTS = [
   [tt('이동 · 보기'), [
+    [tt('편집 모드 켜기/끄기'), 'Ctrl+Alt+E'],
     [tt('페이지 검색'), tt('Ctrl+P · Ctrl+K(고른 글자가 없을 때)')], [tt('뒤로 / 앞으로'), 'Ctrl+[ / Ctrl+]'], [tt('상위 페이지로'), 'Ctrl+Shift+U'],
     [tt('사이드바 열기/닫기'), 'Ctrl+\\'], [tt('다크 모드 전환'), 'Ctrl+Shift+L · Ctrl+Alt+L'], [tt('모든 토글 펼치기/접기'), 'Ctrl+Alt+T'],
     [tt('새 페이지'), 'Ctrl+Alt+N'], [tt('새 창에서 열기'), 'Ctrl+Alt+Shift+N'],
-    [tt('바로 저장'), 'Ctrl+S'], [tt('단축키 도움말'), 'Ctrl+Shift+/'],
+    [tt('바로 저장'), 'Ctrl+S'], [tt('설정'), 'Ctrl+,'], [tt('단축키 도움말'), 'Ctrl+Shift+/'],
     [tt('버전 기록'), 'Ctrl+Alt+H'], [tt('지금 버전 저장'), 'Ctrl+Alt+S'], [tt('AI 채팅 열기/닫기'), 'Ctrl+J'],
   ]],
   [tt('블록', null, 'keys'), [
@@ -64,7 +74,7 @@ const SHORTCUTS = [
   ]],
   [tt('데이터베이스'), [
     [tt('행 선택 / 범위 선택'), tt('Ctrl+클릭 / Shift+클릭')], [tt('여러 행 선택'), tt('표 왼쪽 빈 곳에서 끌기')], [tt('고른 행 삭제'), 'Delete'], [tt('행 선택 해제 · 열린 창 닫기'), 'Esc'],
-    [tt('표: 칸 범위 선택'), tt('칸에서 끌기 · Shift+클릭 · Shift+화살표')], [tt('고른 칸 한꺼번에 바꾸기'), tt('고른 칸 클릭 · Enter')],
+    [tt('표: 칸 범위 선택'), tt('칸에서 끌기 · Shift+클릭 · Shift+화살표')], [tt('고른 칸을 처음 고른 칸 값으로 채우기'), 'Ctrl+D'],
     [tt('고른 칸 비우기 · 복사 · 붙여넣기'), 'Delete · Ctrl+C · Ctrl+V'],
     [tt('창에서 이전 / 다음 행'), 'Ctrl+Shift+K / Ctrl+Shift+J'],
   ]],
@@ -87,20 +97,9 @@ function openShortcutHelp() {
     windows && h('p', { class: 'keys-note' }, tt('Windows 입력기가 Ctrl+Shift+0을, Edge가 Ctrl+Shift+L · Ctrl+Shift+S를 먼저 가져가면 함께 적힌 다른 키(Ctrl+Alt+0 · Ctrl+Alt+L · Ctrl+Shift+X)를 쓰세요.'))),
   actions: [{ label: tt('닫기'), value: true, primary: true }] })
 }
-/** ⋯ 메뉴에 덧붙는 항목: 즐겨찾기(페이지 묶음) / 테마, 단축키, 언어, AI 프로바이더(설정 묶음). */
+/** ⋯ 메뉴에 덧붙는 항목: 즐겨찾기(페이지 묶음). 설정(테마 · 단축키 · 언어 · AI 프로바이더 · 업데이트)은 설정 창에 있다(settings.js). */
 function moreMenuFav() {
   const p = curPage()
   return S.mode === 'edit' && p ? { label: isFav(p) ? tt('즐겨찾기에서 제거') : tt('즐겨찾기에 추가'), icon: isFav(p) ? '★' : '☆', action: () => toggleFav(p.id) } : null
-}
-function moreMenuExtra(anchor) {
-  const rect = anchor.getBoundingClientRect()
-  return [
-    { label: tt('테마'), icon: isDark() ? '🌙' : '☀', hint: THEME_LABEL[getTheme()] + ' · Ctrl+Shift+L', action: () => openThemeMenu(rect) },
-    { label: tt('단축키'), icon: '⌨', hint: 'Ctrl+Shift+/', action: openShortcutHelp },
-    { label: tt('언어') + (UI_LANG === 'en' ? '' : ' · Language'), icon: 'languages', hint: UI_LANGS[UI_LANG], action: () => openUiLangMenu(rect) },
-    uiRegionChoices().length > 1 && { label: tt('날짜 형식'), icon: 'calendar', hint: UI_SAMPLE_DAY.toLocaleDateString(UI_DATE_LOCALE), action: () => openUiRegionMenu(rect) },
-    { label: tt('AI 프로바이더'), icon: 'key-round', hint: aiStatusHint(), action: openAiSettings },
-    updMenuItem(), // 업데이트 확인 / 새 버전으로 업데이트…
-  ].filter(Boolean)
 }
 

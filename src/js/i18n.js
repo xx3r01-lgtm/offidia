@@ -10,7 +10,7 @@
 //   부팅할 때 한 번 정하므로 모듈 최상위의 표·상수도 tt()로 만들 수 있다. 바꾸면 저장을 마친 뒤 다시 연다.
 // - 번역하지 않는 한글(입력을 알아듣는 패턴, 검색 키워드 등)은 그 줄 끝에 // i18n-ignore 를 단다.
 const UI_LANG_KEY = 'offidia:lang'
-const UI_LANGS = { ko: '한국어', en: 'English', zh: '简体中文', ja: '日本語' } // i18n-ignore — 언어 이름은 늘 그 언어로 적는다
+const UI_LANGS = { ko: '한국어', en: 'English', es: 'Español', fr: 'Français', zh: '简体中文', ja: '日本語' } // i18n-ignore — 언어 이름은 늘 그 언어로 적는다
 const I18N = {}
 const UI_LANG = (() => {
   let saved = null
@@ -23,11 +23,17 @@ const UI_LANG = (() => {
 })()
 // 숫자 표기 · 글자 정렬 · 복수형: 늘 화면 언어의 기본 로캘이다. 지역을 따르게 하면 안 된다 — 화면에 보인 숫자를 다시 읽는 곳이
 // 있어서(데이터베이스 칸 복사 → 붙여넣기, CSV, 차트) 소수점이 쉼표인 지역(en-ZA 1 234,5 · en-CH 1'234.5)에서 값이 바뀐다.
-const UI_LOCALE = { ko: 'ko-KR', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP' }[UI_LANG]
+const UI_LOCALE = { ko: 'ko-KR', en: 'en-US', es: 'es-419', fr: 'fr-CA', zh: 'zh-CN', ja: 'ja-JP' }[UI_LANG]
 // 날짜 · 시각 표기의 지역(UI_DATE_LOCALE): 고른 값 → 브라우저 언어 목록에서 화면 언어와 같은 언어의 지역(en-AU 등) → 시스템 로캘 → UI_LOCALE.
 // 영어 화면이 늘 en-US(12/15/2026)로 보이던 것을 고친다. 고른 지역은 화면 언어가 같을 때만 쓴다.
 const UI_REGION_KEY = 'offidia:region'
-const UI_REGIONS = { ko: ['ko-KR'], en: ['en-US', 'en-GB', 'en-AU', 'en-NZ', 'en-IE', 'en-CA', 'en-IN', 'en-ZA'], zh: ['zh-CN', 'zh-SG', 'zh-TW', 'zh-HK'], ja: ['ja-JP'] }
+const UI_REGIONS = { 
+  ko: ['ko-KR'], 
+  en: ['en-US', 'en-GB', 'en-AU', 'en-NZ', 'en-IE', 'en-CA', 'en-IN', 'en-ZA'], 
+  es: ['es-419', 'es-CL', 'es-MX', 'es-ES', 'es-US', 'es-CA'],
+  fr: ['fr-CA', 'fr-FR', 'fr-BE', 'fr-CH'],
+  zh: ['zh-CN', 'zh-SG', 'zh-TW', 'zh-HK'], ja: ['ja-JP'] 
+}
 const uiLocaleOk = (l) => { try { return typeof l === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(l) && Intl.DateTimeFormat.supportedLocalesOf([l]).length > 0 } catch { return false } }
 const uiLocaleBase = (l) => String(l || '').split('-')[0].toLowerCase()
 const UI_REGION_AUTO = (() => {
@@ -100,6 +106,8 @@ const fmtHM = (hh, mm) => (UI_LANG === 'ko' ? `${hh < 12 ? '오전' : '오후'} 
 const UI_DOW = {
   ko: { short: ['일', '월', '화', '수', '목', '금', '토'], long: ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'] }, // i18n-ignore
   en: { short: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], long: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] },
+  es: { short: ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], long: ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'] },
+  fr: { short: ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'], long: ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'] },
   zh: { short: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'], long: ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'] },
   ja: { short: ['日', '月', '火', '水', '木', '金', '土'], long: ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'] },
 }
@@ -142,7 +150,7 @@ function demoLocalize(text, doc) {
   return out
 }
 
-// ---- 언어 바꾸기: ⋯ 메뉴 → 언어 ----
+// ---- 언어 바꾸기: 설정 창 › 환경설정 › 언어 ----
 /** 고른 언어를 기억하고(null = 브라우저 설정 따르기) 저장을 마친 뒤 다시 연다. */
 async function setUiLang(lang) {
   const next = lang && UI_LANGS[lang] ? lang : null
@@ -164,14 +172,8 @@ async function uiSettingReload(key, next) {
   S.reloading = true // 떠나기 확인(beforeunload)을 건너뛴다: 변경은 위에서 파일이나 임시본에 남겼다
   location.reload()
 }
-function openUiLangMenu(rect) {
-  const saved = lsGet(UI_LANG_KEY, null)
-  const item = (code, label) => ({ label: label + ((saved || null) === code ? '  ✓' : ''), action: () => { if ((saved || null) !== code) void setUiLang(code) } })
-  openMenu(rect, [{ section: tt('언어') + (UI_LANG === 'en' ? '' : ' · Language') },
-    item(null, tt('브라우저 설정 따르기')), ...Object.keys(UI_LANGS).map((c) => item(c, UI_LANGS[c]))], { keyboard: true })
-}
 
-// ---- 지역 형식: ⋯ 메뉴 → 날짜 형식 ----
+// ---- 지역 형식: 설정 창 › 환경설정 › 날짜 형식 ----
 const UI_SAMPLE_DAY = new Date(2026, 11, 15, 15, 5)
 /** 이 지역의 날짜 · 시각 보기: 15/12/2026 · 3:05 pm */
 const uiRegionSample = (loc) => { try { return UI_SAMPLE_DAY.toLocaleDateString(loc) + ' · ' + UI_SAMPLE_DAY.toLocaleTimeString(loc, { hour: 'numeric', minute: '2-digit' }) } catch { return '' } }
@@ -185,16 +187,41 @@ async function setUiRegion(loc) {
     actions: [{ label: tt('취소'), value: false }, { label: tt('저장하지 않고 바꾸기'), value: true, danger: true }] }))) return
   await uiSettingReload(UI_REGION_KEY, next)
 }
-/** 고를 수 있는 지역(브라우저의 지역이 목록에 없으면 맨 앞에). 하나뿐이면(한국어 · 일본어) ⋯ 메뉴에 "날짜 형식"을 두지 않는다 */
+/** 고를 수 있는 지역(브라우저의 지역이 목록에 없으면 맨 앞에). 하나뿐이면(한국어 · 일본어) 설정 창에 "날짜 형식"을 두지 않는다 */
 function uiRegionChoices() {
   const list = (UI_REGIONS[UI_LANG] || []).filter(uiLocaleOk)
   if (!list.includes(UI_REGION_AUTO)) list.unshift(UI_REGION_AUTO)
   return list
 }
-function openUiRegionMenu(rect) {
-  const saved = uiRegionSaved()
-  const list = uiRegionChoices()
-  const item = (code, label) => ({ label: label + (saved === code ? '  ✓' : ''), hint: uiRegionSample(code || UI_REGION_AUTO), action: () => { if (saved !== code) void setUiRegion(code) } })
-  openMenu(rect, [{ section: tt('날짜 형식') },
-    item(null, tt('브라우저 설정 따르기')), ...list.map((c) => item(c, uiRegionName(c)))], { keyboard: true })
+
+// ---- 주 시작 요일: 설정 창 › 환경설정 › 주 시작 요일 (이슈 #31) ----
+// 노션처럼 사람(이 브라우저)의 설정이다. 캘린더 보기 · 날짜 고르기 · 날짜 멘션의 달력과 타임라인의 "주" 눈금이 따르고,
+// 보기를 새로 "주"로 묶을 때(그룹 · 차트 X축)의 기본값이 된다. 묶은 보기는 시작 요일을 보기에 저장한다(groupCfg.weekStart · chart.weekStart)
+// — 그룹 키(접기 · 숨기기)가 문서에 남으므로 보는 사람마다 달라지면 안 된다. 값은 노션처럼 0(일요일) · 1(월요일)만.
+// 자동 = 날짜 형식 지역의 주 정보(노션: "지역에 따라 일요일 또는 월요일"). 토요일 · 금요일에 시작하는 지역은 일요일로 둔다.
+const UI_WEEK_KEY = 'offidia:week-start'
+// 월요일에 시작하지 않는 지역(CLDR). Intl 주 정보를 주지 않는 브라우저에서만 쓴다
+const UI_WEEK_NOT_MON = new Set(('AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW'
+  + ' AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY MV').split(' '))
+const UI_WEEK_AUTO = (() => {
+  try {
+    const L = new Intl.Locale(UI_DATE_LOCALE), w = typeof L.getWeekInfo === 'function' ? L.getWeekInfo() : L.weekInfo
+    if (w && w.firstDay) return w.firstDay === 1 ? 1 : 0
+  } catch { /* Intl.Locale 없음 */ }
+  const r = (/-([A-Z]{2})(?:-|$)/.exec(String(UI_DATE_LOCALE)) || [])[1]
+  return r && UI_WEEK_NOT_MON.has(r) ? 0 : 1 // 지역이 없거나(es-419) 목록에 없으면 세계 기본(월요일)
+})()
+/** 고른 시작 요일('sun' · 'mon'). null = 자동(날짜 형식 따르기) */
+const uiWeekSaved = () => { try { const v = JSON.parse(localStorage.getItem(UI_WEEK_KEY) || 'null'); return v === 'sun' || v === 'mon' ? v : null } catch { return null } }
+const uiWeekOf = (v) => (v === 'mon' ? 1 : v === 'sun' ? 0 : UI_WEEK_AUTO)
+let UI_WEEK_START = uiWeekOf(uiWeekSaved())
+/** 요일(0 일 ~ 6 토)이 주의 몇 번째 칸인가(0~6). ws: 시작 요일(기본은 이 브라우저 설정) */
+const weekPos = (dow, ws = UI_WEEK_START) => (((dow - ws) % 7) + 7) % 7
+/** 주의 i번째 칸(0~6)의 요일 */
+const weekDow = (i, ws = UI_WEEK_START) => (i + ws) % 7
+function setUiWeekStart(v) {
+  const next = v === 'sun' || v === 'mon' ? v : null
+  lsSet(UI_WEEK_KEY, next)
+  UI_WEEK_START = uiWeekOf(next)
+  renderAll() // 달력은 다시 그릴 때 이 값을 읽는다(창을 다시 열 필요 없음)
 }

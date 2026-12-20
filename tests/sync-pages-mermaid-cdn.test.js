@@ -72,8 +72,10 @@ const work = H.tmp('work.html')
   await O(() => { location.hash = '#p/p-a' }); await page.waitForTimeout(100)
   ok((await page.locator('.blk[data-id=m1] .mmd-view').innerText()).includes('지원하지 않는'), 'CDN 꺼짐(기본): 안내')
   ok(await O(() => !document.querySelector('script[src*=jsdelivr]')), '기본값에서는 CDN 스크립트 없음')
-  await page.locator('.ws-name').click()
-  await page.locator('.menu .item', { hasText: 'Mermaid 온라인 렌더러 켜기' }).click()
+  await page.locator('.ws-actions .ws-settings').click() // 설정 창 › 환경설정 › Mermaid 온라인 렌더러
+  await page.locator('.st-item[data-page="prefs"]').click()
+  await page.locator('.st-row[data-key="mermaid"] .st-sw').click()
+  await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' })
   try {
     await page.waitForSelector('.blk[data-id=m1] .mmd-view svg', { timeout: 20000 })
     ok(true, 'CDN 켬: pie 다이어그램을 mermaid로 그림')

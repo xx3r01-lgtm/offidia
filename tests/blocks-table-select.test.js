@@ -29,6 +29,7 @@ const { open, check, fails } = require('./lib/blocks-env')
     check('keys go to the selection sink', await onSink())
     check('no block selection', !(await page.$('.blk.bsel')))
     check('edges outline the range', await page.$eval('.tbl', (t) => t.rows[0].cells[0].matches('.ct.cl') && t.rows[1].cells[1].matches('.cb.cr') && !t.rows[0].cells[1].matches('.cl')))
+    check('selected cells are not filled (like Notion: outline only)', await page.$eval('.tbl', (t) => getComputedStyle(t.rows[0].cells[0]).boxShadow === 'none' && getComputedStyle(t.rows[0].cells[0]).backgroundColor === getComputedStyle(t.rows[2].cells[2]).backgroundColor))
     // --- 복사
     const c1 = await copy()
     check('copy: tab separated text', c1['text/plain'] === 'A\tB\nD\tE', c1['text/plain'])

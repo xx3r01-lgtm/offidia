@@ -454,6 +454,82 @@ const DOC = {
   ok(lpr.ids.join('|') === 'x-a|x-b|x-c|x-k' && lpr.link && lpr.far && lpr.title === '회의록', 'PDF linked: 링크된 페이지를 이어 찍음', lpr)
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
 
+  // ---------- offidia 문서(HTML 파일 하나)로 ----------
+  // 회의록 → 기획서(멘션) · 메모(하위 페이지) · 할 일(놓인 데이터베이스, 관계형 → 프로젝트) · 알파(다른 데이터베이스의 행 멘션). 기획서 → 먼 페이지
+  const ODOC = { format: 'offidia/notes', version: 1, title: '원본 문서', home: 'n', assets: { 'img-o': PNG }, pages: [
+    { id: 'a', title: '회의록', icon: '📝', parent: null, blocks: [
+      { id: 'a1', type: 'p', html: '참고 <a href="#p/b" data-page="b">기획서</a>, 행 <a href="#p/r9" data-page="r9">알파</a>' },
+      { id: 'a2', type: 'page', page: 'c' },
+      { id: 'a3', type: 'database', db: 'db1' },
+      { id: 'a4', type: 'image', src: 'asset:img-o' },
+    ] },
+    { id: 'b', title: '기획서', parent: null, blocks: [{ id: 'b1', type: 'p', html: '더 멀리 <a href="#p/x" data-page="x">먼 페이지</a>' }] },
+    { id: 'c', title: '메모', parent: 'a', blocks: [{ id: 'c1', type: 'p', html: '메모 본문' }] },
+    { id: 'db1', title: '할 일', parent: 'a', blocks: [], db: { props: [{ id: 'title', name: '이름', type: 'title' }, { id: 'rel', name: '프로젝트', type: 'relation', db: 'db2' }], views: [{ id: 'v1', name: '표', type: 'table' }] } },
+    { id: 't1', title: '할 일 하나', parent: 'db1', props: { rel: ['r9'] }, blocks: [] },
+    { id: 't2', title: '할 일 둘', parent: 'db1', blocks: [] },
+    { id: 'db2', title: '프로젝트', parent: null, blocks: [], db: { props: [{ id: 'title', name: '이름', type: 'title' }, { id: 'st', name: '상태', type: 'select', options: [{ id: 's1', name: '진행', color: 'blue' }] }], views: [{ id: 'v2', name: '표', type: 'table' }] } },
+    { id: 'r9', title: '알파', parent: 'db2', props: { st: 's1' }, blocks: [{ id: 'r91', type: 'p', html: '알파 본문' }] },
+    { id: 'r8', title: '베타', parent: 'db2', blocks: [] },
+    { id: 'x', title: '먼 페이지', parent: null, blocks: [] },
+    { id: 'n', title: '혼자', parent: null, blocks: [] },
+  ] }
+  await load(ODOC, 'n')
+  const docFile = async (o, file) => {
+    const f = await exportFiles(o)
+    if (file) fs.writeFileSync(path.join(DIR, file), f[0].text)
+    return f
+  }
+  const docOf = (html) => { // 내보낸 HTML의 문서 블록
+    const m = /<script type="application\/offidia\+json" id="offidia-doc">([\s\S]*?)<\/script>/.exec(html)
+    return m ? JSON.parse(m[1]) : null
+  }
+  let of = await docFile({ format: 'offidia', scope: 'page', page: 'a' })
+  let od = docOf(of[0].text)
+  ok(of.length === 1 && of[0].name === '회의록.html' && /<html/.test(of[0].text) && /<script[^>]*>[\s\S]*window\.offidia/.test(of[0].text) && od, 'offidia 문서: 앱이 담긴 HTML 파일 하나', of.map((f) => [f.name, f.size]))
+  const otitles = (d) => d.pages.map((p) => p.title).sort().join('|')
+  ok(od && od.title === '회의록' && od.home === 'a' && otitles(od) === '할 일|할 일 둘|할 일 하나|회의록' && od.docId !== (await doc()).docId, 'offidia 문서: 이 페이지 + 놓인 데이터베이스와 행(새 docId, 첫 페이지)', od && { t: otitles(od), home: od.home })
+  const oa = od && od.pages.find((p) => p.id === 'a')
+  ok(oa && !oa.blocks.some((b) => b.type === 'page') && /참고 기획서, 행 알파/.test(oa.blocks[0].html) && !/data-page/.test(oa.blocks[0].html) && oa.blocks.some((b) => b.type === 'database' && b.db === 'db1') && od.assets && od.assets['img-o'] === PNG, 'offidia 문서: 담지 않은 페이지 링크는 글자, 하위 페이지 줄은 빠짐, 데이터베이스 · 그림은 그대로', oa && oa.blocks)
+  const ot1 = od && od.pages.find((p) => p.id === 't1'), odb1 = od && od.pages.find((p) => p.id === 'db1')
+  ok(odb1 && !odb1.db.props.some((x) => x.type === 'relation') && ot1 && Object.values(ot1.props || {}).includes('알파'), 'offidia 문서: 대상을 담지 않은 관계형은 행 제목 글자로', { props: odb1 && odb1.db.props, t1: ot1 && ot1.props })
+  // 링크된 페이지도 함께: 다른 데이터베이스의 행은 그 데이터베이스를 자리 표시(속성 · 보기)로 두고 그 행만
+  of = await docFile({ format: 'offidia', scope: 'page', page: 'a', linked: true }, 'out-doc.html')
+  od = docOf(of[0].text)
+  ok(of.length === 1 && od && otitles(od) === '기획서|메모|알파|프로젝트|할 일|할 일 둘|할 일 하나|회의록', 'offidia 문서 linked: 링크된 페이지까지 파일 하나에', od && otitles(od))
+  const odb2 = od && od.pages.find((p) => p.id === 'db2'), oa2 = od && od.pages.find((p) => p.id === 'a'), ob = od && od.pages.find((p) => p.id === 'b')
+  ok(odb2 && odb2.db && odb2.db.props.length === 2 && !od.pages.some((p) => p.id === 'r8') && od.pages.find((p) => p.id === 'r9').parent === 'db2' && odb1 && od.pages.find((p) => p.id === 'db1').db.props.some((x) => x.type === 'relation'), 'offidia 문서 linked: 행의 데이터베이스는 자리 표시(그 행만), 관계형은 이어짐', odb2)
+  ok(oa2 && /data-page="b"/.test(oa2.blocks[0].html) && /data-page="r9"/.test(oa2.blocks[0].html) && oa2.blocks.some((b) => b.type === 'page' && b.page === 'c') && ob && /더 멀리 먼 페이지/.test(ob.blocks[0].html) && !/data-page/.test(ob.blocks[0].html), 'offidia 문서 linked: 함께 담은 페이지로는 멘션 · 하위 페이지가 이어지고, 두 단계는 글자로', oa2 && oa2.blocks[0].html)
+  ok((await doc()).pages.length === ODOC.pages.length && (await doc()).title === '원본 문서', 'offidia 문서: 내보내도 이 문서는 그대로')
+  // 받은 파일을 브라우저로 열면 offidia 화면 그대로(보기 모드), 담은 페이지만
+  const ov = await ctx.newPage()
+  const oerr = []
+  ov.on('pageerror', (e) => oerr.push(e.message))
+  await ov.goto('file:///' + path.join(DIR, 'out-doc.html').replace(/\\/g, '/'))
+  await ov.waitForSelector('.page-title')
+  await ov.waitForFunction(() => { const i = document.querySelector('.blk[data-id="a4"] img'); return i && i.complete }).catch(() => {})
+  const ovs = await ov.evaluate(() => ({ mode: window.offidia.status().mode, title: document.querySelector('.page-title').textContent, side: [...document.querySelectorAll('.tnode .tt')].map((n) => n.textContent),
+    mention: !!document.querySelector('.blk a[data-page="b"]'), rows: document.querySelectorAll('.blk[data-id="a3"] .db-tr[data-row]').length,
+    img: (document.querySelector('.blk[data-id="a4"] img') || {}).naturalWidth || 0, font: getComputedStyle(document.querySelector('.page-title')).fontFamily, doc: document.title }))
+  const mainFont = await page.evaluate(() => getComputedStyle(document.querySelector('.page-title')).fontFamily)
+  ok(ovs.mode === 'view' && ovs.title === '회의록' && ovs.doc.includes('회의록') && ovs.mention && ovs.img === 1 && ovs.font === mainFont && !oerr.length, '받은 offidia 문서: 같은 화면 · 보기 모드로 열림', { ovs, oerr })
+  ok(ovs.side.includes('기획서') && !ovs.side.includes('혼자') && !ovs.side.includes('먼 페이지') && ovs.rows === 2, '받은 offidia 문서: 담은 페이지만 사이드바에, 데이터베이스 행까지', ovs)
+  await ov.screenshot({ path: path.join(DIR, 'shot-export-doc.png') })
+  await ov.close()
+  // 대화상자: offidia 문서를 고르면 이미지 · CSV 줄은 숨기고, 링크된 페이지 줄은 그대로. 받는 것은 .html 하나
+  await page.evaluate(() => localStorage.setItem('offidia:export', JSON.stringify({ format: 'md', scope: 'page', linked: true })))
+  await page.click('.tnode[data-id="a"] .tt', { button: 'right' })
+  await page.click('.menu .item:has-text("내보내기")')
+  await page.waitForSelector('.modal .x-form')
+  ok(await page.evaluate(() => document.querySelector('.modal .x-row:nth-child(1) select option').value) === 'offidia', '대화상자: 형식 맨 앞에 offidia 문서')
+  await page.selectOption('.modal .x-row:nth-child(1) select', 'offidia')
+  const orow = await page.evaluate(() => { const row = (t) => [...document.querySelectorAll('.modal .x-row')].find((r) => r.textContent.includes(t)); return { img: row('이미지 포함').hidden, csv: row('CSV로').hidden, linked: row('링크된 페이지도').hidden, items: document.querySelectorAll('.modal .x-linked-item').length, note: document.querySelector('.modal .x-form > .x-note').textContent } })
+  ok(orow.img && orow.csv && !orow.linked && orow.items === 3 && /offidia 파일 하나/.test(orow.note), '대화상자 offidia: 이미지 · CSV 줄 숨김, 링크된 페이지 목록은 그대로', orow)
+  ;[dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal .acts button.primary')])
+  const odl = fs.readFileSync(await dl.path(), 'utf8'), odd = docOf(odl)
+  ok(dl.suggestedFilename() === '회의록.html' && odd && otitles(odd) === '기획서|메모|알파|프로젝트|할 일|할 일 둘|할 일 하나|회의록', '대화상자 offidia: zip이 아니라 회의록.html 하나', { name: dl.suggestedFilename(), t: odd && otitles(odd) })
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('offidia:export')).format) === 'offidia', '대화상자 offidia: 형식 기억')
+
   // ---------- 붙여넣기(기존 Markdown 파서) 회귀 ----------
   await load({ format: 'offidia/notes', version: 1, title: 't', home: 'p1', pages: [{ id: 'p1', title: '시험', parent: null, blocks: [{ id: 'b1', type: 'p', html: '' }] }] })
   await page.click('.blk[data-id="b1"] .txt')

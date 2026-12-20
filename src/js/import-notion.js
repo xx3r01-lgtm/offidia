@@ -230,13 +230,15 @@ const notionId = (s) => { const x = str(s).replace(/-/g, '').toLowerCase(); retu
 const notionUrl = (nid) => 'https://www.notion.so/' + nid
 const notionPlain = (arr) => (Array.isArray(arr) ? arr.map((r) => str(isObj(r) ? r.plain_text : '')).join('') : '')
 const notionLive = (o) => isObj(o) && !o.in_trash && !o.archived
-/** 페이지 · 데이터베이스 · 데이터 소스의 제목 */
-function notionTitleOf(o) {
-  if (!isObj(o)) return ''
-  if (Array.isArray(o.title)) return notionPlain(o.title)
-  for (const v of Object.values(isObj(o.properties) ? o.properties : {})) if (isObj(v) && v.type === 'title') return notionPlain(v.title)
-  return ''
+/** 페이지 · 데이터베이스 · 데이터 소스의 제목(서식 있는 글 배열) */
+function notionTitleArr(o) {
+  if (!isObj(o)) return []
+  if (Array.isArray(o.title)) return o.title
+  for (const v of Object.values(isObj(o.properties) ? o.properties : {})) if (isObj(v) && v.type === 'title') return Array.isArray(v.title) ? v.title : []
+  return []
 }
+/** 페이지 · 데이터베이스 · 데이터 소스의 제목 */
+function notionTitleOf(o) { return notionPlain(notionTitleArr(o)) }
 /** 'red' · 'red_background' → 블록 · 글자 색 이름('red' · 'red_bg'). 'default'는 null */
 const notionColor = (c) => { c = str(c); return !c || c === 'default' ? null : validColor(c.replace(/_background$/, '_bg')) }
 const notionOptColor = (c) => (COLOR_NAMES.includes(c) ? c : 'default')
@@ -447,11 +449,13 @@ async function notionSettle(C) {
     if (nd.cover) nd.cover = notionNow(C, nd.cover)
     if (nd.blocks && nd.blocks.length) {
       const gone = new Set()
-      nd.blocks = nd.blocks.filter((b) => {
+      const settle = (list) => list.filter((b) => {
         if (b.type === 'callout' && b.icon) b.icon = notionNow(C, b.icon) || '💡'
         if (typeof b.src === 'string' && b.src.startsWith(NOTION_LATER)) { b.src = notionNow(C, b.src); if (!b.src) { gone.add(b.id); return false } }
+        if (b.type === 'button' && Array.isArray(b.actions)) for (const a of b.actions) if (Array.isArray(a.blocks)) a.blocks = settle(a.blocks) // 템플릿 버튼 안의 그림 · 파일
         return true
       })
+      nd.blocks = settle(nd.blocks)
       if (gone.size && nd.cms) for (const t of nd.cms) if (gone.has(t.block)) t.block = '' // 그 블록의 댓글은 페이지 댓글로
     }
     if (nd.files) for (const k of Object.keys(nd.files)) nd.files[k] = nd.files[k].map((f) => ({ ...f, src: notionNow(C, f.src) })).filter((f) => f.src)
@@ -791,6 +795,7 @@ async function notionPage(C, nid, parentNid, title0 = '', obj = null) {
   }
   if (!notionLive(p)) { notionDrop(C, nid); return null }
   const nd = notionNode(C, 'page', nid, parentNid, notionTitleOf(p) || title0)
+  nd.tarr = notionTitleArr(p) // 제목의 멘션 · 링크 · 서식(notionBuild가 titleHtml로)
   await notionTick(C, nd.title)
   await notionLook(C, nd, p)
   await notionBody(C, nd)
@@ -861,7 +866,7 @@ const notionNewKey = (C) => 'r' + notionPos(C.rootN++) // 맨 위 항목(그 뒤
 function notionKidsOf(C, b) {
   const t = str(b.type)
   if (t === 'child_page') { const nid = notionId(b.id); return nid && !C.nodes.has(nid) ? nid : '' } // 본문(notionBody)
-  if (!b.has_children || t === 'child_database' || t === 'template') return ''
+  if (!b.has_children || t === 'child_database') return ''
   if (t === 'synced_block') { const v = isObj(b.synced_block) ? b.synced_block : {}; return notionId(isObj(v.synced_from) ? v.synced_from.block_id : '') || str(b.id) }
   return str(b.id)
 }
@@ -1017,8 +1022,18 @@ async function notionBlock(C, b, ind, nd) {
       return
     }
     case 'tab': return kids(ind)
-    case 'template': C.skipped.push(tt('{label} — 템플릿 버튼은 가져오지 않았습니다', { label })); return
+    case 'template': { // 노션의 예전 템플릿 버튼: 누르면 안의 블록을 버튼 아래에 넣는 버튼 블록으로(안의 블록이 템플릿)
+      const nb = add('button', { label: notionPlain(v.rich_text).trim().slice(0, 200) })
+      const at = out.length
+      await kids()
+      const inner = out.splice(at).filter((k) => !k.nlink || void C.skipped.push(tt('{label} — 옮길 수 없는 블록({type})', { label, type: 'template › linked view' }))) // 링크된 보기는 넣을 때 맞출 수 없다
+      for (const k of inner) setIndent(k, indentOf(k) - ind - 1)
+      if (nd.bmap) { const gone = new Set(inner.map((k) => k.id)); for (const [k, id] of nd.bmap) if (gone.has(id)) nd.bmap.set(k, nb.id) } // 템플릿 안의 댓글은 버튼에
+      nb.actions = [{ id: 's1', type: 'insert', where: 'below', blocks: inner }]
+      return
+    }
     default:
+      if (t === 'unsupported' && str(v.block_type) === 'button') { C.skipped.push(tt('{label} — 버튼 블록(노션 API가 버튼의 이름과 동작을 알려 주지 않습니다)', { label })); return kids(ind) }
       C.skipped.push(tt('{label} — 옮길 수 없는 블록({type})', { label, type: t === 'unsupported' ? str(v.block_type) || t : t || '?' }))
       return kids(ind) // 안에 든 내용은 살린다
   }
@@ -1125,7 +1140,7 @@ async function notionSource(C, dsId, parentNid, db, name) {
     const rid = notionId(r.id)
     let rn = C.nodes.get(rid)
     if (rn) { if (!rn.root || rn.kind !== 'page') continue; rn.kind = 'row'; rn.root = false; rn.parentNid = dsId } // 맨 위 항목으로 먼저 읽은 행
-    else { rn = notionNode(C, 'row', rid, dsId, notionTitleOf(r)); rn.fresh = true }
+    else { rn = notionNode(C, 'row', rid, dsId, notionTitleOf(r)); rn.fresh = true; rn.tarr = notionTitleArr(r) }
     rn.raw = r
     nd.rows.push(rn)
   }
@@ -1207,6 +1222,8 @@ function notionDbProps(C, nd) {
     const t = str(s.type), cfg = isObj(s[t]) ? s[t] : {}
     let how = t
     const p = { id: t === 'title' ? 'title' : uid('c'), name: str(s.name) || name, type: 'text' }
+    const desc = cleanPropDesc(Array.isArray(s.description) ? notionPlain(s.description) : s.description) // 속성 설명(문자열 | null — 이슈 #29)
+    if (desc) p.desc = desc
     switch (t) {
       case 'title': p.type = 'title'; break
       case 'number': p.type = 'number'; p.format = NOTION_NUM[cfg.format] || 'number'; break
@@ -1223,7 +1240,10 @@ function notionDbProps(C, nd) {
         break
       }
       case 'rollup': p.type = { number: 'number', date: 'date' }[sample(name, (v) => (isObj(v.rollup) ? str(v.rollup.type) : ''))] || 'text'; break
-      case 'button': C.skipped.push(tt('{page} › {prop} — 버튼 속성은 가져오지 않았습니다', { page: nd.title, prop: p.name })); continue
+      case 'button': // 노션 API는 버튼의 동작을 알려 주지 않는다(빈 객체): 열만 남겨 속성 메뉴에서 다시 정하게 한다
+        p.type = 'button'; p.label = ''; p.action = { steps: [] }
+        C.skipped.push(tt('{page} › {prop} — 노션 API가 버튼 동작을 알려 주지 않아 빈 버튼으로 두었습니다', { page: nd.title, prop: p.name }))
+        break
       default: break // 텍스트 · 관계형(둘째 바퀴) · 확인 · 장소 · 모르는 유형
     }
     props.push(p)
@@ -1267,7 +1287,7 @@ function notionRowProps(C, nd, rn) {
     if (!isObj(v)) continue
     let val
     switch (x.how) {
-      case 'title': case 'created_time': case 'last_edited_time': case 'created_by': case 'last_edited_by': case 'rollup': continue // 제목 · 시각 · 만든/고친 사람은 페이지 필드, 롤업은 계산한다
+      case 'title': case 'created_time': case 'last_edited_time': case 'created_by': case 'last_edited_by': case 'rollup': case 'button': continue // 제목 · 시각 · 만든/고친 사람은 페이지 필드, 롤업은 계산한다, 버튼은 값이 없다
       case 'rich_text': val = notionPlain(v.rich_text); break
       case 'number': val = typeof v.number === 'number' && Number.isFinite(v.number) ? v.number : undefined; break
       case 'select': case 'status': val = notionOptId(p, v[x.how]); break
@@ -1414,6 +1434,7 @@ function notionViewOf(C, nd, nv) {
     const c = {}
     if (g.group_by === 'group' && p.type === 'status') c.by = 'group'
     else if (NOTION_GROUP_BY[g.group_by] && p.type === 'date') c.by = NOTION_GROUP_BY[g.group_by]
+    if (c.by === 'week' && Number(g.start_day_of_week) === 1) c.weekStart = 1 // 0 일요일 · 1 월요일(노션 보기의 "한 주를 시작할 요일")
     if (Number(g.range_size) > 0) c.step = Number(g.range_size)
     const so = isObj(g.sort) ? g.sort.type : ''
     if (so === 'ascending') c.sort = 'asc'; else if (so === 'descending') c.sort = 'desc'
@@ -1485,7 +1506,16 @@ function notionBuild(C, o) {
         items: t.items.map((c) => ({ id: uid('ci'), text: c.text, created: c.created || nowIso(), ...(c.by ? { by: C.member(c.by) } : null) })) }))
       C.stats.comments += page.comments.reduce((n, t) => n + t.items.length, 0)
     }
-    page.blocks = nd.blocks.map((b) => normalizeBlock(mapBlockHtml(b, fix), b.id))
+    // 제목의 멘션 · 링크 · 서식(page-title.js). 멘션 글자는 함께 들어온 페이지의 제목이 된다(문서에 넣은 뒤 refreshRichTitles가 한 번 더 맞춘다)
+    if (nd.kind !== 'db' && Array.isArray(nd.tarr) && nd.tarr.length) {
+      const html = fix(notionRich(nd.tarr))
+      if (titleHasMarkup(html.replace(/<br>/g, ''))) setTitleHtml(page, html) // 줄바꿈뿐이면 서식이 아니다
+    }
+    const fixBlock = (b) => { // 템플릿 버튼 안의 블록도
+      if (b.type === 'button' && Array.isArray(b.actions)) for (const a of b.actions) if (Array.isArray(a.blocks)) a.blocks.forEach(fixBlock)
+      return mapBlockHtml(b, fix)
+    }
+    page.blocks = nd.blocks.map((b) => normalizeBlock(fixBlock(b), b.id))
     tidyColumns(page.blocks)
     normalizePageLook(page)
     nd.page = page

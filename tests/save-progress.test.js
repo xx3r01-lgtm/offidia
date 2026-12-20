@@ -5,6 +5,8 @@
 // 2. 로컬 파일: 느린 가짜 파일 핸들에 큰 문서를 저장하며 상태 표시를 지켜본다
 // 3. 서버(WebDAV): 실제 HTTP 서버(127.0.0.1)가 PUT 본문을 천천히 읽는다 — XMLHttpRequest의 업로드 진행으로 재는지,
 //    다른 곳에서 바뀐 문서를 천천히 보내면 받는 진행을 보이는지, 시간 제한이 마지막 진행부터 재지는지(느리게라도 오면 끊지 않고, 멈추면 끊는다)
+// 4. 동기화 중(가짜 클라우드가 같은 서버에서 천천히 받고 보낸다): 클라우드에 잇는 동안 · 연결이 끊겼다가 다시 저장하는 동안 오른쪽 위 상태 표시가
+//    "동기화 중… 20% · 약 n초 남음"이다(보기 모드에서도). 끊겼다가 다시 저장하는 것이 길면 위쪽 띠에도 알리고, 연결 대화상자에서 잇는 것도 같은 띠에 [중단]과 함께
 const http = require('node:http')
 const H = require('./lib/harness'), { ok, eq } = H
 
@@ -270,11 +272,83 @@ const ETA = /저장 중… \d+% · 약 \d+초 남음/
   })()`)
   await P.waitForFunction(() => /\d+% · 약 \d+초 남음/.test((document.querySelector('.banner[data-kind="cloud-busy"] .cl-bar-eta') || {}).textContent || ''), null, { timeout: 20000 })
   const bar = await P.evaluate(() => { const b = document.querySelector('.banner[data-kind="cloud-busy"]'); return { step: b.querySelector('.cl-bar-step').textContent, eta: b.querySelector('.cl-bar-eta').textContent, now: +b.querySelector('.cl-bar-prog .sbar').getAttribute('aria-valuenow'), hidden: b.querySelector('.cl-bar-prog').hidden } })
+  const SYNCING = /^동기화 중… \d+% · 약 \d+초 남음/
+  await P.waitForFunction((re) => new RegExp(re).test(document.querySelector('.status').textContent), SYNCING.source)
+  const stR = await P.evaluate(() => { const s = document.querySelector('.status'); return { text: s.textContent, cls: s.className, bar: !!s.querySelector('.sbar'), title: s.title } })
   await P.setViewportSize({ width: 980, height: 600 })
   await P.locator('.banner[data-kind="cloud-busy"]').screenshot({ path: H.tmp('resume-banner.png') })
   ok(/^최신 내용 내려받기 · [\d.]+MB$/.test(bar.step) && !bar.hidden && bar.now > 0 && bar.now < 100, 'resume: the banner shows the bar and percent · time left while downloading', bar)
+  ok(SYNCING.test(stR.text) && stR.text.endsWith('· TestCloud · remote.html') && stR.bar && /\bsyncing\b/.test(stR.cls) && /^TestCloud · remote\.html과\(와\) 동기화하는 중입니다\n/.test(stR.title),
+    'resume: the status (top right) says 동기화 중… with the percent, the bar and where', stR)
   eq('resume: connects once the download is done', await P.evaluate(() => window.__ev('window.__resume')), true)
   eq('resume: the banner is gone and the cloud file is attached', await evP(`[bannerKind(), F.handle && F.handle.cloud]`), ['', 'test'])
+  ok(!/동기화 중/.test(await P.textContent('.status')) && !(await P.$('.status.syncing')), 'resume: the status drops 동기화 중… once connected', await P.textContent('.status'))
+
+  // 연결이 끊겼다가 다시 저장(“연결 끊김 · 다시 시도 중” → 다시 시도): 오래 걸리면 상태 표시는 "동기화 중… 42% · 약 n초 남음"과 막대,
+  // 위쪽 띠에 "다시 연결해 동기화하는 중…"과 올리는 비율. 오프라인이라 바로 실패하는 다시 시도에는 둘 다 보이지 않는다(깜박이지 않게)
+  await evP(`(() => {
+    window.__rev = 'r1'; window.__n = 0
+    CLOUD_PACE.retry = 700
+    CLOUD.test.stat = async (ref) => { if (window.__down) throw cloudError('NetworkError', 'offline'); return { id: ref.id, name: 'remote.html', rev: window.__rev, size: ${remoteBytes}, modified: 1 } }
+    CLOUD.test.read = async (ref, known, signal, as, onProgress) => {
+      const res = await cloudFetch('/slowdoc', { timeout: 20000, signal, as, progress: onProgress, size: known && known.size })
+      return { text: res.body, id: ref.id, name: 'remote.html', rev: window.__rev, size: ${remoteBytes}, modified: 1 }
+    }
+    CLOUD.test.write = async (ref, data, rev, onProgress) => {
+      if (window.__down) throw cloudError('NetworkError', 'offline')
+      const r = await cloudFetch('/sink?rate=6000000', { method: 'POST', body: data, timeout: 20000, progress: onProgress })
+      window.__rev = 'w' + ++window.__n
+      return { id: ref.id, name: 'remote.html', rev: window.__rev, size: +r.body, modified: Date.now() }
+    }
+    window.__seen2 = []
+    const rec = () => {
+      const s = ui.status, v = { text: s.textContent, cls: s.className, bar: !!s.querySelector('.sbar'), banner: bannerKind(), band: bannerKind() ? ui.banner.textContent : '' }
+      const l = window.__seen2[window.__seen2.length - 1]
+      if (!l || l.text !== v.text || l.band !== v.band || l.cls !== v.cls) window.__seen2.push(v)
+    }
+    new MutationObserver(rec).observe(ui.status, { childList: true, subtree: true, characterData: true, attributes: true })
+    new MutationObserver(rec).observe(ui.banner, { childList: true, subtree: true, characterData: true, attributes: true })
+    window.__down = true
+    checkpoint(); S.doc.title = 'RETRY-TITLE'; touched()
+    return 1
+  })()`)
+  await P.waitForFunction(() => /연결 끊김 · 다시 시도 중/.test(document.querySelector('.status').textContent))
+  await sleep(2500) // 오프라인: 몇 번 더 다시 시도하고 바로 실패한다
+  const down = await evP(`window.__seen2.slice()`)
+  ok(down.every((s) => !/동기화 중/.test(s.text) && s.banner !== 'sync-retry' && !/\bsyncing\b/.test(s.cls)) && down.some((s) => /연결 끊김/.test(s.text)),
+    'retry: while offline the quick failing retries keep 연결 끊김 without flashing 동기화 중… or the banner', down)
+  await evP(`window.__down = false`)
+  await P.waitForFunction(() => document.querySelector('.banner[data-kind="sync-retry"] .cl-bar-eta')?.textContent.includes('남음'), null, { timeout: 20000 })
+  await P.locator('.banner[data-kind="sync-retry"]').screenshot({ path: H.tmp('retry-banner.png') })
+  await P.locator('.topbar').screenshot({ path: H.tmp('retry-status.png') })
+  await P.waitForFunction(() => !window.offidia.status().dirty && !window.__x('F.writing') && !window.__x('F.error'), null, { timeout: 40000 })
+  const up = await evP(`window.__seen2.slice(${down.length})`)
+  ok(up.some((s) => SYNCING.test(s.text) && s.text.endsWith('· TestCloud · remote.html') && s.bar && /\bsyncing\b/.test(s.cls)), 'retry: the status shows 동기화 중… with the percent, the time left and the bar instead of 연결 끊김', up.map((s) => s.text))
+  ok(up.some((s) => s.banner === 'sync-retry' && /^TestCloud · remote\.html에 다시 연결해 동기화하는 중… 변경 내용 올리기 · [\d.]+MB\d+% · 약 \d+초 남음$/.test(s.band)),
+    'retry: the banner says it is reconnecting and syncing, with the upload size, percent and time left', up.filter((s) => s.banner).map((s) => s.band).slice(0, 4))
+  const last = up[up.length - 1] || {}
+  ok(/^저장됨/.test(last.text) && !last.banner && !/\bsyncing\b/.test(last.cls), 'retry: afterwards the banner is gone and the status is back to 저장됨', last)
+  eq('retry: the upload went through', await evP(`[window.__n > 0, F.stamp && F.stamp.r === window.__rev]`), [true, true])
+
+  // 보기 모드에서 클라우드에 다시 잇기: 상태 표시(보통은 편집 모드에서만 보인다)가 오른쪽 위에 "동기화 중…"과 받은 비율로 보인다
+  await evP(`(() => { CLOUD_PACE.retry = 5000; disconnect(false); setMode('view'); window.__resume = cloudResume(false, { auto: true }); return 1 })()`)
+  await P.waitForFunction((re) => new RegExp(re).test(document.querySelector('.status').textContent), SYNCING.source, { timeout: 20000 })
+  const stV = await P.evaluate(() => { const s = document.querySelector('.status'); return { vis: getComputedStyle(s).display !== 'none', editing: document.body.classList.contains('editing'), text: s.textContent } })
+  ok(stV.vis && !stV.editing && stV.text.endsWith('· TestCloud · remote.html'), 'view mode: the status shows up at the top right while syncing', stV)
+  eq('view mode: connects', await P.evaluate(() => window.__ev('window.__resume')), true)
+  eq('view mode: the status hides again once connected (edit-only)', await P.evaluate(() => getComputedStyle(document.querySelector('.status')).display), 'none')
+
+  // 연결 대화상자에서 잇기(cloudConnectFlow — 이어 둔 파일 · 목록에서 고른 파일): 알림 대신 같은 띠에 진행과 [중단], 상태 표시는 "동기화 중…".
+  // [중단]하면 받던 것을 끊고 잇지 않는다
+  await evP(`(() => { disconnect(false); window.__flow = cloudConnectFlow(cloudLink()); return 1 })()`)
+  await P.waitForFunction(() => /\d+% · 약 \d+초 남음/.test(document.querySelector('.banner[data-kind="cloud-busy"] .cl-bar-eta')?.textContent || ''), null, { timeout: 20000 })
+  const own = await P.evaluate(() => ({ stop: !!document.querySelector('.banner .cl-bar-stop'), local: !!document.querySelector('.banner .cl-bar-local'), status: document.querySelector('.status').textContent,
+    vis: getComputedStyle(document.querySelector('.status')).display !== 'none' }))
+  ok(own.stop && !own.local && /^동기화 중…/.test(own.status) && own.vis, 'connect flow: the banner shows the progress with [중단] only, and the status says 동기화 중…', own)
+  await P.click('.banner .cl-bar-stop')
+  eq('connect flow: [중단] stops it without connecting', await P.evaluate(() => window.__ev('window.__flow')), false)
+  const stopped = await evP(`({ handle: !!F.handle, banner: bannerKind(), syncing: ui.status.classList.contains('syncing'), toast: toastEl && !toastEl.hidden ? toastEl.textContent : '' })`)
+  eq('connect flow: after [중단] nothing is attached, the banner and 동기화 중… are gone', stopped, { handle: false, banner: '', syncing: false, toast: '클라우드 연결을 중단했습니다' })
   await evP(`(() => { disconnect(true); cloudForget(); return 1 })()`)
 
   // 내려받기의 시간 제한도 마지막 조각부터: 제한보다 오래 걸려도 조각이 계속 오면 끊지 않는다

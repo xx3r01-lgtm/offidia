@@ -36,10 +36,12 @@ const errs = []
   ok(await bg() === 'rgb(255, 255, 255)', 'toggle back to light', await bg())
   await page.emulateMedia({ colorScheme: 'dark' })
   ok(await bg() === 'rgb(255, 255, 255)', 'forced light ignores system dark', await bg())
-  // menu → system
-  await page.click('.ws-name')
-  await page.click('.menu .item:has-text("테마")')
-  await page.click('.menu .item:has-text("시스템 설정")')
+  // 설정 창 › 테마 → 시스템 설정
+  await page.click('.ws-actions .ws-settings'); await page.waitForSelector('.modal.st')
+  await page.click('.st-item[data-page="prefs"]')
+  await page.click('.st-row[data-key="theme"] select')
+  await page.click('.menu-sel .item:has-text("시스템 설정")')
+  await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' })
   ok(await bg() === 'rgb(25, 25, 25)', 'system follows OS dark', await bg())
   await page.emulateMedia({ colorScheme: 'light' })
   ok(await bg() === 'rgb(255, 255, 255)', 'system follows OS light', await bg())

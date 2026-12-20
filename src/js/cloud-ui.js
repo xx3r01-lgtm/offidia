@@ -7,14 +7,16 @@ const cloudWhen = (ms) => (ms ? new Date(ms).toLocaleString(UI_DATE_LOCALE) : ''
 const cloudSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB')
 
 /** 클라우드에 잇는다. link: 다시 이을 파일(로그인만 다시). true: 연결됨 */
-async function cloudConnectFlow(link = null, signal = null) {
+async function cloudConnectFlow(link = null, signal = null, choose = false) {
+  cloudMirrorAsk = null // 연결 대화상자를 거치면 거기서 고른 값(이 HTML 파일에도 함께 저장 — cloud-mirror.js)
   let id = link && CLOUD[link.p] ? link.p : null
-  if (!(id && cloudReady(id) && cloudAuth(id))) {
+  if (choose || !(id && cloudReady(id) && cloudAuth(id))) {
     // 앱 키 때문에 로그인이 막히면(클라이언트 유형 · ID · 보안 비밀) 연결 화면을 원인과 함께 다시 열어 고치게 한다
     let keyErr = null
     for (;;) {
       id = await cloudDialog(keyErr ? keyErr.id : id, keyErr)
       if (!id || signal?.aborted) return false
+      if (typeof id === 'object') return cloudOtherConnect(id)
       if (cloudAuth(id)) break
       const r = await cloudLogin(id)
       if (r === true) break
@@ -26,47 +28,114 @@ async function cloudConnectFlow(link = null, signal = null) {
   const relink = !!(link && link.p === id)
   const hd = relink ? cloudHandle(id, link, signal) : await cloudChooseFile(id)
   if (!hd || signal?.aborted) return false
+  // 잇는 동안(파일 정보 확인 · 내려받기) 위쪽 띠에 진행과 [중단]을 보인다. 다시 잇기(cloudResume)가 부른 것이면 [중단]은 그것을 멈춘다.
+  // 대화상자에서 고른 파일이면 여기서 끊을 신호를 만든다
+  let own = null
   if (relink && signal) hd.onStep = (step, size, prog) => cloudBusyBar(link, step, size, prog)
+  else {
+    own = new AbortController(); hd.signal = own.signal
+    const at = { p: id, name: hd.name }, stop = () => { own.abort(); cloudBarHide(); toast(tt('클라우드 연결을 중단했습니다'), 3500) }
+    hd.onStep = (step, size, prog) => cloudBusyBar(at, step, size, prog, stop)
+  }
   if (F.handle && !F.handle.cloud && dirty()) { try { await flush() } catch { /* 로컬 파일에 못 써도 클라우드로 옮긴다 */ } }
   const ok = await adopt(hd, true, relink)
+  if (own && !own.signal.aborted) cloudBarHide()
   if (!ok) return false
   hd.signal = null; hd.onStep = null
   cloudRemember(hd)
   if (S.mode === 'edit') lsSet(modeKey(), 'edit')
-  // 저장 대상이 이 HTML 파일에서 클라우드로 바뀌었다: 이 파일에는 더 이상 저장되지 않는다는 것까지 알린다(cloudLocalNote)
+  // 이 HTML 파일에도 함께 저장(cloud-mirror.js): 대화상자에서 고른 대로, 대화상자를 거치지 않았으면 이어 둔 파일의 설정대로
+  await mirrorApplyAsk()
+  if (F.handle !== hd) return true // 함께 저장을 묻는 동안 연결이 바뀌었다
+  // 저장 대상이 이 HTML 파일에서 클라우드로 바뀌었다: 이 파일에는 더 이상 저장되지 않는다는 것까지 알린다(cloudLocalNote).
+  // 이 파일에도 함께 저장하면 그렇게 알린다
   if (window.offidiaMobile) toast(tt('{target}에 연결했습니다. 편집 내용이 실시간으로 저장됩니다', { target: handleLabel(hd) }), 4000)
+  else if (MIRROR.handle) toast(tt('{target}에 연결했습니다. 편집 내용이 클라우드와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
   else toast(tt('{target}에 연결했습니다. 이제 편집 내용은 이 HTML 파일이 아니라 클라우드에 저장됩니다', { target: handleLabel(hd) }), 6000)
   return true
+}
+
+/** 대화상자에서 클라우드가 아닌 곳(WebDAV 주소 · 로컬 파일 · 이 페이지를 내준 서버)을 골랐다: 그곳에 잇는다.
+ *  WebDAV 주소면 클라우드처럼 고른 대로 이 HTML 파일에도 함께 저장한다(cloud-mirror.js) */
+async function cloudOtherConnect(other) {
+  const ok = await other.connect()
+  if (!ok || !mirrorRemote()) return ok
+  const hd = F.handle
+  await mirrorApplyAsk()
+  if (F.handle === hd && MIRROR.handle) toast(tt('{target}에 연결했습니다. 편집 내용이 서버와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
+  return ok
 }
 
 /** 저장할 곳(드롭다운) · 앱 키 · 계정. 고른 공급자 id 또는 null. keyErr: { id, msg } 앱 키를 고쳐야 하는 이유(그 칸에 보이고 등록 정보를 펼친다) */
 function cloudDialog(preset, keyErr = null) {
   const last = lsGet(CLOUD_LAST, '')
-  const sel = h('select', { class: 'cl-provider', 'aria-label': tt('저장할 곳') }, CLOUD_IDS.map((id) => h('option', { value: id }, CLOUD[id].name)))
-  sel.value = CLOUD[preset] ? preset : CLOUD[last] ? last : CLOUD_IDS[0]
-  const panes = CLOUD_IDS.map((id) => cloudPane(id, keyErr && keyErr.id === id ? keyErr.msg : ''))
-  const show = () => { for (const p of panes) p.el.hidden = p.id !== sel.value }
-  sel.addEventListener('change', show)
-  show()
+  const other = {}
+  if (!window.offidiaMobile) {
+    other.webdav = { name:'WebDAV', ...davAddressPane() }
+    if (hasFsa || S.detached) other.local = {
+      name:tt('로컬 파일'),
+      el:h('p',{class:'x-note'}, S.detached ? tt('이 문서는 아직 어디에도 저장되지 않은 새 문서입니다. 새 HTML 파일로 저장하면 이후의 편집 내용이 그 파일에 실시간으로 저장됩니다.') :
+        tt('지금 연 <b>{name}</b>을(를) 고르면 편집 내용이 그 파일에 실시간으로 저장됩니다.',{name:FILE_NAME}).replace(/<\/?b>/g,'')),
+      connect:async()=>S.detached ? saveAsNewFile() : connectLocalFile(await rememberedHandle())
+    }
+    if (davMaybe()) other.host = { name:location.host, el:h('p',null,tt('서버에 실시간 저장')), connect:()=>davConnect(true) }
+  }
+  const ids = [...CLOUD_IDS, ...Object.keys(other)]
+  const sel = h('select', { class:'cl-provider','aria-label':tt('저장할 곳') },
+    ids.map(id=>h('option',{value:id},(other[id] || CLOUD[id]).name)))
+  sel.value = ids.includes(preset) ? preset : ids.includes(last) ? last : CLOUD_IDS[0]
+  const panes = CLOUD_IDS.map(id=>cloudPane(id,keyErr?.id === id ? keyErr.msg : ''))
+  let primary
+  const show = () => {
+    for (const p of panes) p.el.hidden = p.id !== sel.value
+    for (const [id,p] of Object.entries(other)) p.el.hidden = id !== sel.value
+    const special = !!other[sel.value]
+    // 이 HTML 파일에도 함께 저장: 클라우드와 WebDAV 주소에서(로컬 파일 · 이 페이지를 내준 서버는 이 파일에 바로 저장한다)
+    if (both) both.el.hidden = special && sel.value !== 'webdav'
+    if (note) note.hidden = special || !!both?.value()
+    intro.hidden = foot.hidden = special
+    if (!primary) return
+    primary.textContent = sel.value === 'local' ? (S.detached ? tt('새 파일로 저장…') : tt('파일 선택…')) : special ? tt('연결') : tt('다음')
+  }
+  sel.addEventListener('change', () => { show(); const field = panes.find(p=>p.id===sel.value)?.first(); if (field) field.focus() })
+  // 이 HTML 파일에는 저장되지 않는다는 경고(소개 바로 아래)와, 단추 줄 바로 위의 "이 HTML 파일에도 함께 저장" 체크(켜면 경고를 감춘다 — cloud-mirror.js).
+  // 체크는 스크롤되는 폼 밖, 단추 바로 위에 둔다(onOpen): 앱 등록 안내가 펼쳐져 폼이 길어도 늘 보이게
+  const note = cloudLocalNote(), both = cloudMirrorRow(note)
+  const intro = h('p', { class: 'x-note' }, tt('편집 내용이 클라우드의 HTML 파일에 바로 저장되고, 다른 기기에서 열어 둔 화면에도 몇 초 안에 반영됩니다. 서버나 동기화 프로그램은 쓰지 않습니다.'))
+  const foot = h('p', { class: 'x-note' }, tt('로그인 정보와 앱 키는 이 브라우저에만 저장되고 HTML 파일 · 내보내기에는 들어가지 않습니다. 로컬 파일로 열면 같은 브라우저로 연 다른 HTML 파일도 이 저장소를 함께 쓰므로, 권한은 offidia 파일로만 좁혀 받습니다.'))
   const body = h('div', { class: 'x-form cl-form' },
-    h('p', { class: 'x-note' }, tt('편집 내용이 클라우드의 HTML 파일에 바로 저장되고, 다른 기기에서 열어 둔 화면에도 몇 초 안에 반영됩니다. 서버나 동기화 프로그램은 쓰지 않습니다.')),
-    cloudLocalNote(),
+    intro,
+    note,
     h('label', { class: 'x-row' }, h('span', null, tt('저장할 곳')), sel),
+    Object.values(other).map(p=>p.el),
     panes.map((p) => p.el),
-    h('p', { class: 'x-note' }, tt('로그인 정보와 앱 키는 이 브라우저에만 저장되고 HTML 파일 · 내보내기에는 들어가지 않습니다. 로컬 파일로 열면 같은 브라우저로 연 다른 HTML 파일도 이 저장소를 함께 쓰므로, 권한은 offidia 파일로만 좁혀 받습니다.')))
+    foot)
+  show()
   body.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || !e.target.classList.contains('cl-key')) return
     e.preventDefault()
     const btn = body.closest('.modal') && body.closest('.modal').querySelector('.acts .primary')
     if (btn) btn.click()
   })
-  return modal({ title: tt('클라우드에 실시간 저장'), body, actions: [{ label: tt('취소') }, { label: tt('다음'), primary: true, run: () => {
+  return modal({ title: tt('실시간 저장'), body, actions: [{ label: tt('취소') }, { label: tt('다음'), primary: true, run: () => {
+    if (other[sel.value]) {
+      if (both && !both.el.hidden) { cloudMirrorAsk = both.value(); lsSet(MIRROR_PREF, cloudMirrorAsk) }
+      return other[sel.value]
+    }
     for (const p of panes) cloudSaveApp(p.id, p.value())
     lsSet(CLOUD_LAST, sel.value)
+    if (both) { cloudMirrorAsk = both.value(); lsSet(MIRROR_PREF, cloudMirrorAsk) }
     return sel.value
-  } }], onOpen: ({ el }) => { const m = $('.modal', el); if (m) m.classList.add('cl-modal'); const need = panes.find((p) => p.id === sel.value && p.first()); if (need) need.first().focus() } })
+  } }], onOpen: ({el})=>{
+    $('.modal',el).classList.add('cl-modal')
+    primary = $('.acts .primary',el)
+    if (both) $('.modal>.acts',el).before(both.el)
+    show()
+    const need = panes.find(p=>p.id===sel.value && p.first())
+    if (need) need.first().focus()
+  } })
     .then((id) => {
-      if (id && !cloudReady(id)) { toast(tt('{service} 앱 키를 넣어야 연결할 수 있습니다', { service: CLOUD[id].name }), 4000); return cloudDialog(id) }
+      if (typeof id === 'string' && !cloudReady(id)) { toast(tt('{service} 앱 키를 넣어야 연결할 수 있습니다', { service: CLOUD[id].name }), 4000); return cloudDialog(id) }
       return id
     })
 }
@@ -216,14 +285,20 @@ async function cloudChooseFile(id) {
   if (!pick) return null
   if (pick.id) return cloudHandle(id, files.find((f) => f.id === pick.id))
   const fname = fileSafe(pick.name.replace(/\.html?$/i, '')) + '.html'
-  const msg = tt('{service}에 올리는 중…', { service: P.name })
-  toast(msg, 10000)
-  // 큰 문서는 오래 걸린다: 알림에 올린 비율과 남은 시간을 붙인다(sync-progress.js). 올리는 동안에는 알림이 닫히지 않는다
-  const prog = saveTracker(() => { const b = prog.brief(); toastUpdate(b ? msg + ' ' + b : msg, 10000) })
+  // 알림이 아니라 위쪽 띠에 올리는 중과 올린 비율 · 남은 시간을 보인다(sync-progress.js). 올리기는 멈출 수 없어 [중단]이 없다
+  const at = { p: id, name: fname }, bar = (size, prog) => cloudBusyBar(at, 'write', size, prog)
+  bar(0)
+  let size = 0
+  const prog = saveTracker(() => bar(size, prog))
   try {
     const data = await docOutData(docOut(F.shell || pristineShell(), S.doc)) // 큰 문서는 Blob(core-fileformat.js)
+    size = typeof data === 'string' ? new Blob([data]).size : data.size
+    bar(size)
     return cloudHandle(id, await P.create(fname, data, (sent, total) => prog.progress(sent, total)))
-  } catch (e) { toast(cloudErrMsg(e), 5000); return null } finally { prog.stop() }
+  } catch (e) { toast(cloudErrMsg(e), 5000); return null } finally {
+    prog.stop()
+    if (bannerKind() === 'cloud-busy') { cloudBarHide(); renderStatus() } // 이어서 받을 때(cloudConnectFlow) [중단]이 달린 띠를 새로 그린다
+  }
 }
 
 // ---- 다시 잇기 띠: 묻기 · 진행 · 실패 (cloud-core.js의 cloudStartup · cloudResume이 띄운다) ----------
@@ -248,8 +323,11 @@ const cloudLocalEditButton = () => h('button', { class: 'cl-bar-local', onclick:
 function cloudAskBar(link) {
   const auto = h('input', { type: 'checkbox', class: 'cl-bar-auto' })
   showBanner('cloud-ask', [h('span', { class: 'cl-bar-ic' }, svgIcon('cloud')),
-    // 연결된 동안은 클라우드에만 썼으므로 이 파일의 내용은 예전 것일 수 있다: 지금 화면이 무엇인지 밝힌다
-    h('span', { class: 'grow' }, ttParts('이 파일은 {target}에 이어져 있습니다. 편집 내용은 클라우드에만 저장되므로 지금 보이는 내용은 최신이 아닐 수 있습니다. 연결하면 최신 내용으로 바뀝니다.', { target: h('b', null, cloudTarget(link)) })),
+    // 연결된 동안은 클라우드에만 썼으므로 이 파일의 내용은 예전 것일 수 있다: 지금 화면이 무엇인지 밝힌다.
+    // 이 파일에도 함께 저장해 왔으면(cloud-mirror.js) 이 기기에서 고친 데까지는 최신이고, 다른 기기의 변경은 이으면 불러온다
+    h('span', { class: 'grow' }, mirrorLinked(link)
+      ? ttParts('이 파일은 {target}에 이어져 있고, 편집 내용을 이 파일에도 함께 저장합니다. 연결하면 다른 기기에서 고친 내용도 불러옵니다.', { target: h('b', null, cloudTarget(link)) })
+      : ttParts('이 파일은 {target}에 이어져 있습니다. 편집 내용은 클라우드에만 저장되므로 지금 보이는 내용은 최신이 아닐 수 있습니다. 연결하면 최신 내용으로 바뀝니다.', { target: h('b', null, cloudTarget(link)) })),
     h('label', { class: 'cl-bar-check' }, auto, tt('다음부터 묻지 않고 연결')),
     h('button', { onclick: () => {
       cloudBarHide(); cloudDeclined = true; cloudWantEdit = false
@@ -258,30 +336,21 @@ function cloudAskBar(link) {
     cloudLocalEditButton(),
     h('button', { class: 'primary', onclick: () => { void cloudResume(true, auto.checked ? { setAuto: true } : {}) } }, tt('연결'))])
 }
+let cloudBusyTarget = '' // 띠가 잇고 있는 곳: 상태 표시의 "동기화 중…" 뒤에 보인다(sync-file.js의 syncingNow)
 /** 잇는 동안: 무엇을 하는지와 [중단]. 단계만 바뀌면 글만 고친다 */
-// prog: 내려받는 동안의 진행(sync-progress.js의 loadTracker). 받은 비율의 막대와 '20% · 약 8초 남음'을 [중단] 앞에 보인다.
-//   자주 바뀌므로 알려 주는 자리(role=status) 밖에 둔다 — 화면 낭독기가 1초마다 읽지 않게
-function cloudBusyBar(link, step, size, prog) {
-  const what = step === 'read' ? (size ? tt('최신 내용 내려받기 · {size}', { size: cloudSize(size) }) : tt('최신 내용 내려받기')) : tt('파일 정보 확인')
-  if (!(bannerKind() === 'cloud-busy' && $('.cl-bar-step', ui.banner))) {
-    showBanner('cloud-busy', [h('span', { class: 'cl-spin', 'aria-hidden': 'true' }),
-      h('span', { class: 'grow', role: 'status' }, ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), ' ', h('span', { class: 'cl-bar-step' }, what)),
-      h('span', { class: 'cl-bar-prog', hidden: true },
-        h('span', { class: 'sbar', role: 'progressbar', 'aria-label': tt('최신 내용 내려받기'), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i')),
-        h('span', { class: 'cl-bar-eta' })),
-      h('button', { class: 'cl-bar-stop', onclick: () => cloudStop() }, svgIcon('x'), tt('중단')),
-      cloudLocalEditButton()])
-  }
-  const B = ui.banner, st = $('.cl-bar-step', B), pg = $('.cl-bar-prog', B)
-  if (st.textContent !== what) st.textContent = what
-  const frac = step === 'read' && prog ? prog.frac() : -1
-  pg.hidden = frac < 0
-  if (frac < 0) return
-  const pct = Math.floor(frac * 100), bar = $('.sbar', pg)
-  bar.setAttribute('aria-valuenow', String(pct))
-  $('i', bar).style.width = pct + '%'
-  $('.cl-bar-eta', pg).textContent = prog.brief()
-  pg.title = prog.detail()
+// step: 'stat' 파일 정보 확인 · 'read' 내려받기 · 'write' 새 파일로 올리기(연결 대화상자 — cloudChooseFile)
+// prog: 받거나 올리는 동안의 진행(sync-progress.js의 loadTracker · saveTracker). 비율의 막대와 '20% · 약 8초 남음'을 [중단] 앞에 보인다(progressBand).
+// stop: [중단]이 할 일. 없으면 다시 잇기(cloudResume)를 멈추고, [연결 끊고 편집]도 둔다. 있으면(연결 대화상자에서 고른 파일) [중단]만.
+//   올리기는 멈출 수 없어 단추를 두지 않는다. 올린 뒤 받을 때는 띠를 새로 그려 [중단]을 단다(cloudChooseFile이 올린 띠를 걷는다)
+function cloudBusyBar(link, step, size, prog, stop = null) {
+  const what = step === 'read' ? (size ? tt('최신 내용 내려받기 · {size}', { size: cloudSize(size) }) : tt('최신 내용 내려받기'))
+    : step === 'write' ? (size ? tt('새 파일로 올리기 · {size}', { size: cloudSize(size) }) : tt('새 파일로 올리기', null, 'step')) : tt('파일 정보 확인')
+  const fresh = bannerKind() !== 'cloud-busy', write = step === 'write'
+  cloudBusyTarget = cloudTarget(link)
+  progressBand('cloud-busy', () => ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), what, step === 'read' || write ? prog : null,
+    write ? tt('새 파일로 올리기', null, 'step') : tt('최신 내용 내려받기'),
+    () => (write ? [] : [h('button', { class: 'cl-bar-stop', onclick: stop || (() => cloudStop()) }, svgIcon('x'), tt('중단')), !stop && cloudLocalEditButton()].filter(Boolean)))
+  if (fresh) renderStatus() // 상태 표시도 "동기화 중…"으로
 }
 /** 묻지 않고 잇다가 못 이었다: 이유와 [다시 시도](로그인이 필요하면 [로그인…]). 다시 시도는 물어 가며 잇는다 */
 function cloudFailBar(link, msg, login = false) {
@@ -296,23 +365,29 @@ function cloudFailBar(link, msg, login = false) {
 /** 클라우드에 이어져 있을 때만: 연결 끊기(잇기는 문서 메뉴의 “클라우드 / 파일에 연결…”) */
 function cloudMenuItem() {
   if (!F.handle || !F.handle.cloud) return null
-  return { label: tt('클라우드 연결 끊기'), icon: 'cloud-off', hint: handleLabel(F.handle), action: () => {
+  return { label: tt('클라우드 연결 끊기'), icon: 'cloud-off', hint: handleLabel(F.handle), action: async () => {
+    // 이 HTML 파일에도 함께 저장해 왔으면(cloud-mirror.js) 남은 변경을 마저 쓰고, 끊은 뒤에는 이 파일에 이어 계속 저장한다
+    const local = MIRROR.handle
+    if (local) { try { await mirrorFlush() } catch { /* 아래에서 이 파일에 이으며 다시 견준다 */ } }
+    if (!F.handle || !F.handle.cloud) return
     disconnect(true)
+    if (local && (await adopt(local, false, false, true))) { toast(tt('클라우드 연결을 끊었습니다. 이제 편집 내용은 이 HTML 파일에 저장됩니다.'), 5000); return }
     // 화면에는 클라우드의 최신 내용이 있지만 이 HTML 파일은 연결하기 전 그대로다. 끊으면 이어 둔 것도 잊으므로 다시 열면 예전 내용만 보인다
     if (window.offidiaMobile) toast(tt('클라우드 연결을 끊었습니다. 이후 편집 내용은 이 브라우저에 임시로 보관됩니다'), 4000)
     else toastAction(tt('클라우드 연결을 끊었습니다. 이 HTML 파일에는 클라우드에 저장한 변경이 들어 있지 않으니, 남기려면 저장하세요.'), tt('저장…'), () => void saveNow(), 9000)
   } }
 }
-/** 연결 메뉴의 클라우드 항목 끝: 이 HTML 파일에는 저장되지 않는다는 머리와, 지금(최신) 내용을 새 파일로 내려받기 */
+/** 연결 메뉴의 클라우드 항목 끝: 이 HTML 파일에도 함께 저장 스위치(cloud-mirror.js — 켜 있는지가 이 파일에 저장되는지를 말한다),
+ *  지금(최신) 내용을 새 파일로 내려받기 */
 function cloudCopyMenuItems() {
   if (!F.handle || !F.handle.cloud || window.offidiaMobile) return []
-  return [{ section: tt('이 HTML 파일에는 저장되지 않습니다') }, { label: tt('사본 다운로드'), icon: 'save', hint: tt('지금 내용이 담긴 새 HTML 파일'), action: downloadCopy }]
+  return [...mirrorMenuItems(), { label: tt('사본 다운로드'), icon: 'save', hint: tt('지금 내용이 담긴 새 HTML 파일'), action: downloadCopy }]
 }
-/** 이어 둔 클라우드 파일이 있을 때: 열 때 묻지 않고 바로 잇기(켜고 끄기) */
+/** 이어 둔 클라우드 파일이 있을 때: 열 때 묻지 않고 바로 잇기(스위치) */
 function cloudAutoMenuItem() {
   const link = cloudLink()
   if (!link) return null
-  return { label: tt('열 때 클라우드에 바로 연결'), icon: 'refresh-cw', checked: !!link.auto, hint: link.auto ? cloudTarget(link) : tt('끄면 열 때마다 먼저 묻습니다'), action: () => {
+  return { label: tt('열 때 클라우드에 바로 연결'), icon: 'refresh-cw', toggle: !!link.auto, hint: link.auto ? cloudTarget(link) : tt('끄면 열 때마다 먼저 묻습니다'), action: () => {
     cloudSetAuto(!link.auto)
     toast(link.auto ? tt('다음에 열 때는 클라우드에 연결할지 먼저 묻습니다') : tt('다음부터 열 때 묻지 않고 {target}에 연결합니다', { target: cloudTarget(link) }), 4000)
   } }

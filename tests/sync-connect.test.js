@@ -30,6 +30,9 @@ window.__dirtyScreen = (title) => { checkpoint(); S.doc.pages.find((p) => p.id =
   const result = () => page.evaluate(() => window.__p)
   const sides = () => page.evaluate(() => [...document.querySelectorAll('.modal .sc-side')].map((e) => ({ side: e.dataset.side, tag: e.querySelector('.sc-tag').textContent, newer: !!e.querySelector('.sc-newer') })))
   const buttons = () => page.evaluate(() => [...document.querySelectorAll('.modal .acts button')].map((b) => b.textContent + (b.classList.contains('primary') ? '*' : '')))
+  // 내용 맞추기: 고르는 단추는 그 쪽 카드 안에 있다(카드 · 단추 이름과 자리가 맞게). * 권하는 쪽 · ! 되돌릴 수 없는 쪽
+  const picks = () => page.evaluate(() => [...document.querySelectorAll('.modal .sc-side')].map((e) => { const b = e.querySelector('.sc-pick .sc-choose'); return e.dataset.side + ':' + b.textContent + (b.classList.contains('primary') ? '*' : '') + (b.classList.contains('danger') ? '!' : '') }))
+  const focused = () => page.evaluate(() => document.activeElement.textContent)
   await ev(FAKE)
   const homeTitle = await ev('pageById(S.doc.home).title')
 
@@ -56,10 +59,12 @@ window.__dirtyScreen = (title) => { checkpoint(); S.doc.pages.find((p) => p.id =
   const diff = await page.textContent('.modal .sc-diff')
   ok(/파일에만 있는 페이지 1개/.test(diff) && /MARK-NEW/.test(diff) && /내용이 다른 페이지 1개/.test(diff), 'file changed: page diff lists the new and the changed page', diff)
   ok(/이 화면을 연 뒤에 바뀌었습니다\. 화면에는 저장 안 된 변경이 없으니/.test(await page.textContent('.modal .sc-lead')), 'file changed: lead explains why loading is right', await page.textContent('.modal .sc-lead'))
-  eq('file changed: load is the recommended (primary, focused) button', [await buttons(), await page.evaluate(() => document.activeElement.textContent)],
-    [['취소', '지금 화면으로 파일 덮어쓰기', '파일 내용 불러오기*'], '파일 내용 불러오기'])
+  eq('file changed: each card has its own keep button, file side recommended (primary, focused), only 취소 below', [await picks(), await buttons(), await focused()],
+    [['file:파일 내용 남기기*', 'screen:지금 화면 내용 남기기!'], ['취소'], '파일 내용 남기기'])
+  ok(/화면이 이 내용으로 바뀝니다\. Ctrl\+Z/.test(await page.textContent('.modal .sc-side[data-side="file"] .sc-then')) && /파일이 이 내용으로 덮어써집니다/.test(await page.textContent('.modal .sc-side[data-side="screen"] .sc-then')),
+    'file changed: each card says what keeping it does', await page.textContent('.modal .sc-sides'))
   eq('file changed: not connected while asking', await ev('!!F.handle'), false)
-  await page.click('.modal .acts button:has-text("파일 내용 불러오기")')
+  await page.click('.modal .sc-side[data-side="file"] .sc-choose')
   eq('file changed: connected', await result(), true)
   eq('file changed: screen shows the file, nothing written', [await ev('pageById(S.doc.home).title'), await ev(`!!pageById('p-new-disk')`), await ev('__st.writes'), await ev('dirty()')], ['MARK-DISK', true, 0, false])
   ok(/offidia\.html의 내용을 불러오고 연결했습니다/.test(await toastText()), 'file changed: toast says it loaded and how to undo', await toastText())
@@ -70,9 +75,9 @@ window.__dirtyScreen = (title) => { checkpoint(); S.doc.pages.find((p) => p.id =
   await start(`adopt(__mk('offidia.html', __edited((d) => { d.pages.find((p) => p.id === d.home).title = 'MARK-THEIRS' })), true)`)
   await page.waitForSelector('.modal h2:text-is("파일과 화면의 내용이 다릅니다")')
   eq('both: sides tagged', (await sides()).map((s) => s.tag), ['이 화면을 연 뒤 바뀜', '저장 안 된 변경 있음'])
-  eq('both: no recommended button', (await buttons()).some((b) => b.endsWith('*')), false)
+  eq('both: no recommended side, focus still on the undoable side (Enter does not overwrite)', [(await picks()).some((b) => b.includes('*')), await focused()], [false, '파일 내용 남기기'])
   ok(/화면에도 저장 안 된 변경이 있습니다/.test(await page.textContent('.modal .sc-lead')), 'both: lead warns that one side is lost', await page.textContent('.modal .sc-lead'))
-  await page.click('.modal .acts button:has-text("지금 화면으로 파일 덮어쓰기")')
+  await page.click('.modal .sc-side[data-side="screen"] .sc-choose')
   eq('both: connected', await result(), true)
   await page.waitForFunction(() => window.__ev('__st.writes > 0 && !dirty()'))
   eq('both: the file now holds the screen', await ev('__diskDoc().pages.find((p) => p.id === S.doc.home).title'), 'MARK-MINE')
@@ -90,7 +95,7 @@ window.__dirtyScreen = (title) => { checkpoint(); S.doc.pages.find((p) => p.id =
   await page.waitForSelector('.modal h2:text-is("다른 문서가 들어 있는 파일입니다")')
   eq('other doc: file tagged as a different document, no page diff', [(await sides())[0].tag, await page.evaluate(() => !!document.querySelector('.modal .sc-diff'))], ['다른 문서', false])
   ok(/다른 문서\(“MARK-OTHER-DOC”\)/.test(await page.textContent('.modal .sc-lead')), 'other doc: lead names the other document', await page.textContent('.modal .sc-lead'))
-  eq('other doc: no recommended button', (await buttons()).some((b) => b.endsWith('*')), false)
+  eq('other doc: no recommended side', (await picks()).some((b) => b.includes('*')), false)
   await page.keyboard.press('Escape')
   eq('other doc: cancelled', await result(), false)
 

@@ -48,20 +48,21 @@ const OLLAMA = 'http://localhost:11434/v1', LMS = 'http://localhost:1234/v1'
     return json(route, 404, { error: 'not found' })
   })
 
-  const openDialog = async () => {
-    await page.click('.ws-name'); await page.waitForSelector('.menu')
-    await page.click('.menu .item:has-text("AI 프로바이더")')
-    await page.waitForSelector('.modal.ai-modal')
+  const openDialog = async () => { // 설정 창 › AI (칸이 창에 바로 있다)
+    await page.click('.ws-actions .ws-settings'); await page.waitForSelector('.modal.st')
+    await page.click('.st-item[data-page="ai"]'); await page.waitForSelector(sec + ' .ai-base')
   }
-  const saveDialog = async () => { await page.click('.modal .acts button.primary'); await page.waitForSelector('.modal.ai-modal', { state: 'detached' }) }
+  const saveDialog = async () => { // 고칠 때마다 저장되므로 창만 닫는다
+    await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' })
+  }
 
   // ---- 설정: 로컬 모델 칸 ----
   await openDialog()
-  eq('dialog: local section after the cloud ones', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((e) => e.dataset.provider)), ['openai', 'openrouter', 'local'])
+  eq('dialog: local section after the cloud ones', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((e) => e.dataset.provider)), ["openai", "openrouter", "anthropic", "local"])
   eq('local: preset buttons', await page.evaluate((s) => [...document.querySelectorAll(s + ' .ai-preset')].map((b) => b.textContent), sec), ['Ollama', 'LM Studio'])
   ok(await page.evaluate((s) => document.querySelector(s + ' .ai-verify').disabled, sec), 'local: verify disabled without an address')
   eq('local: state says not connected', await page.locator(`${sec} .ai-state`).textContent(), '연결 안 함')
-  ok(/선택/.test(await page.locator(`${sec} .ai-field:has(.ai-key) span`).first().textContent()), 'local: key is optional')
+  ok(/선택/.test(await page.locator('.st-row[data-key="ai-local-key"] .st-name').textContent()), 'local: key is optional')
 
   // 주소 고르기 · 다듬기
   await page.fill(`${sec} .ai-base`, 'localhost:1234')
@@ -183,8 +184,9 @@ const OLLAMA = 'http://localhost:11434/v1', LMS = 'http://localhost:1234/v1'
   await page.evaluate(([k, v]) => { localStorage.setItem(k, JSON.stringify(v)); localStorage.removeItem('offidia:ai-models') }, [LS, { local: { base: 'http://localhost:11435/v1' }, active: 'local' }])
   await page.fill('.ai-input', '모델 없음')
   await page.keyboard.press('Enter')
-  await page.waitForSelector('.modal.ai-modal')
+  await page.waitForSelector('.modal.st .ai-prov')
   ok(/모델을 고르세요/.test(await page.locator('.toast').last().textContent()), 'no model: asks to choose one in the settings', await page.locator('.toast').last().textContent())
+  ok(await page.evaluate((s) => document.activeElement === document.querySelector(s + ' .ai-model'), sec), 'no model: settings open with focus in the model field')
   await page.keyboard.press('Escape')
 
   ok(!errs.length, 'no console errors', errs.slice(0, 5))

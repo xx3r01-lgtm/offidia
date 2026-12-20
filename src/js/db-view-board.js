@@ -12,7 +12,9 @@ function boardView(dbp, view, rows, edit) {
   const colHead = (c) => h('div', { class: 'db-col-h' }, groupLabel(gp, c, true), h('span', { class: 'cnt' }, groupCalcText(dbp, view, c.rows)))
   const colEl = (c, rs, lane) => {
     const col = h('div', { class: 'db-col', dataset: lane ? { col: c.key, sub: lane.key } : { col: c.key } }, !lane && colHead(c))
-    for (const r of rs) col.append(card(dbp, view, r, shown, edit, 'db-card'))
+    const cut = loadCutRows(dbp.id, view, 'b\u0001' + c.key + (lane ? '|' + lane.key : ''), rs) // 불러오기 제한: 열(· 줄)마다
+    for (const r of cut.items) col.append(card(dbp, view, r, shown, edit, 'db-card'))
+    if (cut.more) col.append(cut.more)
     if (edit) col.append(h('div', { class: 'db-add-row', onclick: () => addRow(dbp.id, view.id, { preset: groupPreset(dbp, view, c.key, lane ? lane.key : undefined), edit: true }) }, ico(tt('+ 새로 만들기'))))
     return col
   }
@@ -37,12 +39,14 @@ function boardColValue(gp, colId, cur = null) {
   return ((gp.options || []).find((x) => statusGroup(x) === g) || {}).id || null
 }
 function card(dbp, view, r, shown, edit, cls) {
-  const t = h('div', { class: 'ct' }, renderValue(r, propById(dbp, 'title')))
+  const tp = propById(dbp, 'title'), t = h('div', { class: 'ct' }, renderValue(r, tp, { links: false })) // 카드를 누르면 행이 열린다(편집 모드에서는 끌기)
   if (!r.title) t.append(h('span', { class: 'faint' }, tt('제목 없음')))
+  const tcopy = copyValueBtn(r, tp) // 줄마다 복사 단추(이슈 #30)
+  if (tcopy) t.append(tcopy)
   const el = h('div', { class: cls, dataset: { row: r.id } }, t)
   for (const p of shown) {
     if (isEmptyVal(r, p)) continue
-    el.append(h('div', { class: 'cp t-' + p.type, title: p.name }, renderValue(r, p)))
+    el.append(h('div', { class: 'cp t-' + p.type, title: p.name }, renderValue(r, p), copyValueBtn(r, p)))
   }
   hierBadge(dbp, r, el)
   if (edit) el.append(rowMoreBtn(r.id)) // 노션처럼 마우스를 올리면 오른쪽 위에 ⋯(복제·삭제 등)

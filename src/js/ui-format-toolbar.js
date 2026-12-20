@@ -46,7 +46,7 @@ function updateFmt() {
   if (S.mode !== 'edit' || !sel.rangeCount || sel.isCollapsed) return hideFmt()
   if (pageLocked()) return hideFmt()
   const el = selectionEditable()
-  if (!el || el.dataset.edit === 'title' || el.contentEditable === 'plaintext-only') return hideFmt()
+  if (!el || el.contentEditable === 'plaintext-only') return hideFmt() // 데이터베이스 페이지의 제목 · 코드처럼 글자만 받는 곳
   const rect = sel.getRangeAt(0).getBoundingClientRect()
   if (!rect.width && !rect.height) return hideFmt()
   if (!fmtEl) {
@@ -62,13 +62,16 @@ function updateFmt() {
   }
   const cmd = (label, title, style, on, run) => h('button', { title, style, class: on ? 'on' : null, onmousedown: (e) => e.preventDefault(), onclick: (e) => run(e.currentTarget) }, face(label))
   const exec = (c) => () => { document.execCommand(c); updateFmt() }
+  // 페이지 제목은 글꼴이 이미 굵어서 execCommand('bold')가 굵게를 풀어 버린다: <b>로 감싸고 푼다(page-title.js)
+  const inTitle = el.dataset.edit === 'title'
   const b = blockById(el.dataset.edit.split(':')[0])
   const turnable = !!b && !el.dataset.edit.includes(':') && isRich(b.type)
   const kind = turnable && SLASH_ITEMS.find((it) => it.t === b.type)
   fmtEl.replaceChildren(...[
     turnable && cmd((kind ? kind.label : tt('텍스트')) + ' ▾', tt('블록 전환 (Ctrl+Alt+0~8)'), 'font-size:13px;color:var(--muted)', false, (btn) => openTurnMenu(b.id, btn)),
     turnable && h('span', { class: 'sep' }),
-    cmd('B', tt('굵게 (Ctrl+B)'), 'font-weight:700', document.queryCommandState('bold'), exec('bold')),
+    inTitle ? cmd('B', tt('굵게 (Ctrl+B)'), 'font-weight:700', !!insideTag('b'), () => toggleInline('b'))
+      : cmd('B', tt('굵게 (Ctrl+B)'), 'font-weight:700', document.queryCommandState('bold'), exec('bold')),
     cmd('I', tt('기울임 (Ctrl+I)'), 'font-style:italic;font-family:Georgia,serif', document.queryCommandState('italic'), exec('italic')),
     cmd('U', tt('밑줄 (Ctrl+U)'), 'text-decoration:underline', document.queryCommandState('underline'), exec('underline')),
     cmd('S', tt('취소선 (Ctrl+Shift+S)'), 'text-decoration:line-through', document.queryCommandState('strikeThrough'), exec('strikeThrough')),
@@ -95,11 +98,15 @@ function startLink() {
   if (!fmtEl) updateFmt()
   if (!fmtEl) return
   fmtLink = { range, el }
-  const input = h('input', { placeholder: tt('링크 주소 (비우면 링크 제거)'), spellcheck: 'false' })
+  const input = h('input', { placeholder: tt('링크 주소 또는 페이지 검색 (비우면 링크 제거)'), spellcheck: 'false' })
   input.value = existing ? existing.getAttribute('href') || '' : ''
+  // 제목이 맞는 페이지를 아래에 보인다: 고르면 그 페이지로 가는 보통 링크(#p/ID — 글자는 그대로, 멘션이 아니다)
+  const list = h('div', { class: 'lnk-sug fmt-sug', role: 'listbox' })
+  const sug = linkSuggest(input, list, (p) => apply('#p/' + p.id))
+  input.addEventListener('input', () => sug.refresh())
   const back = () => { el.focus({ preventScroll: true }); sel.removeAllRanges(); sel.addRange(range) }
-  const apply = () => {
-    const url = input.value.trim()
+  const apply = (to) => {
+    const url = typeof to === 'string' ? to : input.value.trim()
     fmtLink = null
     back()
     domEdit(el, () => {
@@ -110,10 +117,11 @@ function startLink() {
   }
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return
+    if (sug.key(e)) return
     if (e.key === 'Enter') { e.preventDefault(); apply() }
     else if (e.key === 'Escape') { e.preventDefault(); fmtLink = null; back(); updateFmt() }
   })
-  fmtEl.replaceChildren(input, h('button', { onmousedown: (e) => { e.preventDefault(); apply() } }, tt('적용')))
+  fmtEl.replaceChildren(input, h('button', { onmousedown: (e) => { e.preventDefault(); apply() } }, tt('적용')), list)
   input.focus()
 }
 

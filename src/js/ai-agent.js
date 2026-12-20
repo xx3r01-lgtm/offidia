@@ -90,10 +90,24 @@ function aiBlockRefs(b, where, fresh = true) {
     }
   }
   if (b.type === 'button') for (const a of b.actions || []) {
-    if (a.type === 'open' && a.page && !pageById(a.page)) throw aiErr(`${where}: button action "open" needs an existing page id.`)
-    if (a.type === 'addrow' && a.db && !dbPageOf(a.db)) throw aiErr(`${where}: button action "addrow" needs an existing database id.`)
+    if (a.type === 'open' && a.target === 'page' && a.page && !pageById(a.page)) throw aiErr(`${where}: button step "open" needs an existing page id.`)
+    if ((a.type === 'add' || a.target === 'db') && a.db && !dbPageOf(a.db)) throw aiErr(`${where}: button step "${a.type}" needs an existing database id.`)
     if (a.type === 'insert') for (const k of a.blocks) { if (fresh) k.id = uid('b'); aiBlockRefs(k, where + ' (button)', fresh) }
   }
+}
+/** 버튼 블록의 단계: 데이터베이스 단계는 버튼 속성의 button_action.steps와 같은 이름 형식(database_id · property · …)도 받는다.
+ *  그런 단계가 하나라도 있으면 그 형식으로 읽는다(insert · newpage · 예전 단계는 그대로 둔다). dbp: 버튼이 놓일 페이지가 행이면 그 DB */
+function aiButtonBlockSteps(raw, where, dbp = null) {
+  const acts = raw.actions
+  if (!Array.isArray(acts)) return
+  const named = (x) => isObj(x) && (x.database_id != null || x.page_id != null || x.message != null || x.open_as != null || ['created', 'related', 'database'].includes(x.target) ||
+    (Array.isArray(x.sets) && x.sets.some((y) => isObj(y) && y.property != null)))
+  if (!acts.some(named)) return
+  const own = (x) => !isObj(x) || ['insert', 'newpage', 'url', 'addrow'].includes(x.type) || (x.type === 'open' && !x.target && !named(x))
+  let conv
+  try { conv = aiButtonAction({ steps: acts.map((x) => (own(x) ? { type: 'confirm' } : x)) }, dbp ? dbp.db.props : [], dbp ? dbp.id : '').steps } // 자리를 지켜 "step": N이 맞게
+  catch (e) { throw aiErr(`${where} (button actions): ${e.message}`) }
+  raw.actions = acts.map((x, i) => (own(x) ? x : conv[i]))
 }
 /** 모델이 준 블록 JSON 목록 → 정화한 새 블록들(새 id). Markdown이 나타내지 못하는 블록 · 필드를 쓸 때 */
 function aiJsonBlocks(list, ctx) {
@@ -107,6 +121,7 @@ function aiJsonBlocks(list, ctx) {
     delete raw.id
     const base = newBlock(type)
     if (type === 'synced' && raw.sync) delete base.orig // sync를 주면 그 묶음의 사본(내용은 원본에서 온다), 없으면 새 원본
+    if (type === 'button') aiButtonBlockSteps(raw, `blocks[${i}]`)
     const nb = normalizeBlock({ ...base, ...raw, type }, uid('b'))
     aiBlockRefs(nb, `blocks[${i}]`)
     return nb
@@ -177,14 +192,15 @@ const aiIcon = (v) => { const s = str(v).trim(); return s && s.length <= 16 && /
 
 // ---- 도구 ----
 const AI_BLOCKS_DOC = 'Blocks as JSON, for what Markdown cannot express. A page is a flat list: nesting is "indent" (0–8; children follow their parent with a deeper indent). '
-  + 'Text blocks p, h1, h2, h3, bullet, number, todo ("checked"), toggle ("open"), quote, callout ("icon": emoji) hold "html": inline HTML with <b> <i> <u> <s> <code> <mark> <br>, <a href="…">, '
+  + 'Text blocks p, h1, h2, h3, bullet, number, todo ("checked"), toggle ("open"), quote, callout ("icon": emoji; blocks with indent +1 after it sit inside its box) hold "html": inline HTML with <b> <i> <u> <s> <code> <mark> <br>, <a href="…">, '
   + 'colored text <span data-color="red"> or background <span data-color="red_bg"> (gray, brown, orange, yellow, green, blue, purple, pink, red), a page mention <a href="#p/PAGE_ID" data-page="PAGE_ID">title</a>, '
   + 'inline math <span data-tex="x^2">x^2</span>, a date <time data-date="2026-12-20">. Any block takes "color" (the same names, or NAME_bg for a background). Headings take "toggle": true to fold their children. '
   + 'Others: code {text, lang, caption?, wrap?}; divider; equation {tex}; table {rows: [[cell html…]…], hrow?: header row, hcol?: header column, bg?: cell colors}; image {src, caption, width?, align?: center|right}; '
   + 'bookmark|embed {url, caption}; video|audio|file|pdf {src, name, caption}; page {page: PAGE_ID} (link to a page); database {db: DATABASE_ID} (shows a database; add "views": [...] for its own linked views); '
   + 'columns (a row of 2–5 columns): a columns block, then for each column a column block (indent +1, optional "w" width ratio) followed by its content (indent +2); '
   + 'toc (table of contents); breadcrumb; synced (a synced block: children follow with indent +1; give "sync": an existing synced block\'s sync id to add a copy); '
-  + 'button {label, icon?, actions: [{type: "insert", where: "below"|"above", blocks: [...]} | {type: "open", page} | {type: "newpage", title, parent, open} | {type: "url", url} | {type: "addrow", db, title, open}]}. '
+  + 'button {label, icon?, actions: [step…]} — steps run in order when clicked: {type: "insert", where: "below"|"above", blocks: [...]} | {type: "newpage", title, parent?, open?} | '
+  + 'or a database step written like the steps of a database button_action (create_database): add (a page with property values), edit (target "database" + where: pages of a database; "this" only on a database row page), open (target page|created|url), confirm, icon. '
   + 'Remote images and media must be links the user gave in this chat or that already appear in the notes.'
 /** 다른 도구에서는 insert_blocks의 설명을 가리킨다(같은 긴 설명을 요청마다 여러 번 보내지 않게) */
 const AI_CONTENT_REF = {
@@ -403,6 +419,7 @@ const AI_TOOLS = [
           convertBlock(next, type)
         }
         for (const [key, v] of Object.entries(set)) { if (v === null) delete next[key]; else next[key] = v }
+        if (type === 'button' && 'actions' in set) aiButtonBlockSteps(next, `changes[${k}]`, btnBlockDb(p))
         const nb = normalizeBlock(next, cur.id)
         aiBlockRefs(nb, `changes[${k}]`, 'views' in set || 'actions' in set)
         aiTame([nb], ctx)
@@ -708,10 +725,12 @@ const AI_TOOLS = [
 const AI_TOOL = Object.fromEntries(AI_TOOLS.map((t) => [t.name, t]))
 /** 도구를 더한다(ai-agent-db.js). 순서대로 모델에 보인다 */
 function aiAddTools(list) { for (const t of list) { AI_TOOLS.push(t); AI_TOOL[t.name] = t } }
-const aiToolIcon = (name) => (AI_TOOL[name] && AI_TOOL[name].icon) || 'sparkles'
+/** 부른 이름의 도구 정의: 기본 도구(ai-agent-db.js · ai-agent-more.js가 더한 것 포함) 또는 MCP 도구(ai-mcp.js) */
+function aiAgentToolDef(name) { return AI_TOOL[name] || (typeof aiMcpToolDef === 'function' ? aiMcpToolDef(name) : null) || plgAiToolDef(name) }
 /** 모델에 줄 도구 목록. read 모드면 읽기 도구만. images: false면 이미지를 보는 도구(view_images)를 뺀다(이미지를 못 읽는 모델) */
 function aiToolSpecs(perm, { images = true } = {}) {
-  return AI_TOOLS.filter((t) => (perm !== 'read' || !t.write) && (images || !t.images)).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
+  const own = AI_TOOLS.filter((t) => (perm !== 'read' || !t.write) && (images || !t.images)).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
+  return (typeof aiMcpToolSpecs === 'function' ? own.concat(aiMcpToolSpecs(perm)) : own).concat(plgAiToolSpecs(perm)) // 플러그인의 AI 도구(plugins-ui.js)
 }
 
 // ---- 실행 ----
@@ -720,7 +739,7 @@ const aiResultText = (r) => { const s = JSON.stringify(r); return s.length > AI_
  *  읽기 도구의 run은 약속을 돌려줘도 된다. 결과의 _images(모델에 보일 그림 [{ url, label }])는 결과에서 떼어 images로 준다.
  *  돌려주는 값: { status: 'done'|'error'|'denied'|'stopped', result(모델에 돌려줄 것), summary(화면), detail?, page?, feedback?, images? } */
 async function aiExecTool(call, { chat, perm, ask, signal = null }) {
-  const name = str(call && call.function && call.function.name), def = AI_TOOL[name]
+  const name = str(call && call.function && call.function.name), def = aiAgentToolDef(name)
   const fail = (msg) => ({ status: 'error', result: { ok: false, error: msg }, summary: tt('{tool} 실패', { tool: def ? def.label : name || tt('도구') }), detail: msg })
   if (!def) return fail(`Unknown tool ${JSON.stringify(name)}.`)
   let args = {}
@@ -729,6 +748,44 @@ async function aiExecTool(call, { chat, perm, ask, signal = null }) {
   if (!isObj(args)) args = {}
   const ctx = { chat }
   try {
+    // MCP 도구(ai-mcp.js): 이 파일 밖의 서버를 부른다. 문서를 바꾸지 않으니 편집 모드로 바꾸지 않고 실행 취소 기록도 남기지 않는다.
+    // 쓰기 도구처럼 읽기만 모드에서는 막고, 이 대화에서 MCP 도구를 모두 허용(chat.mcpAuto)했을 때만 묻지 않고 부른다.
+    // 편집 권한의 'auto'(편집 자동 허용)는 문서 편집에만 적용된다. 보기 모드에서도 묻기만 하면 된다
+    if (def.mcp) {
+      if (perm === 'read') return fail('This chat is read-only. The user can allow external tools from the permission button under the message box.')
+      if (!chat || chat.mcpAuto !== true) {
+        const a = aiMcpToolApproval(name, args, def), title = `${a.title} · ${a.target}`
+        const d = await ask(a)
+        if (d.kind === 'stop') return { status: 'stopped', summary: title, result: { ok: false, error: 'The user stopped the assistant before answering. Nothing was sent.' } }
+        if (d.kind === 'deny') {
+          const fb = str(d.feedback).trim()
+          return { status: 'denied', feedback: fb || undefined, summary: title,
+            result: { ok: false, denied: true, message: 'The user denied this tool call. Do not retry it.' + (fb ? ' The user said: ' + fb : ' Stop and wait for the user.') } }
+        }
+      }
+      if (signal && signal.aborted) return { status: 'stopped', summary: def.label, result: { ok: false, error: 'The user stopped the assistant.' } }
+      const r = await aiMcpCallById(def.serverId, def.toolName, args, { signal, endpoint: def.endpoint })
+      if (r.isError) { const text = r.text || tt('도구가 오류를 돌려주었습니다'); return { status: 'error', summary: tt('{tool} 실패', { tool: def.label }), result: { ok: false, error: text }, detail: aiClip(text, 1000) } }
+      return { status: 'done', result: { ok: true, text: r.text }, summary: def.label }
+    }
+    // 플러그인 도구(plugins-ui.js): 격리된 틀 안의 플러그인 코드가 돈다. MCP 도구처럼 묻고(대화에서 외부 도구를 모두 허용했으면 묻지 않는다), 읽기만 모드에서는 막는다
+    if (def.plugin) {
+      if (perm === 'read') return fail('This chat is read-only. The user can allow external tools from the permission button under the message box.')
+      if (!chat || chat.mcpAuto !== true) {
+        const a = plgAiToolApproval(def, args), title = `${a.title} · ${a.target}`
+        const d = await ask(a)
+        if (d.kind === 'stop') return { status: 'stopped', summary: title, result: { ok: false, error: 'The user stopped the assistant before answering. Nothing was run.' } }
+        if (d.kind === 'deny') {
+          const fb = str(d.feedback).trim()
+          return { status: 'denied', feedback: fb || undefined, summary: title,
+            result: { ok: false, denied: true, message: 'The user denied this tool call. Do not retry it.' + (fb ? ' The user said: ' + fb : ' Stop and wait for the user.') } }
+        }
+      }
+      if (signal && signal.aborted) return { status: 'stopped', summary: def.label, result: { ok: false, error: 'The user stopped the assistant.' } }
+      let out
+      try { out = await plgAsk(def.pluginId, 'tool', def.toolName, args, 60000) } catch (e) { return fail(str(e && e.message) || 'The plugin failed.') }
+      return { status: 'done', result: { ok: true, result: out }, summary: def.label }
+    }
     if (!def.write) {
       const r = await def.run(args, ctx)
       const images = isObj(r) && Array.isArray(r._images) ? r._images : null
@@ -756,6 +813,10 @@ async function aiExecTool(call, { chat, perm, ask, signal = null }) {
     return { status: 'done', result: r, summary: plan.done ? plan.done(r) : name, page: plan.page ? plan.page(r) : undefined }
   } catch (e) {
     if (e && e.aiTool) return fail(e.message)
+    if (def.mcp && (e && (e.mcp || e.name === 'AbortError' || (signal && signal.aborted)))) {
+      if (e.name === 'AbortError' || (signal && signal.aborted)) return { status: 'stopped', summary: def.label, result: { ok: false, error: 'The user stopped the assistant.' } }
+      return fail(e.message)
+    }
     console.error(e)
     return fail('The tool failed: ' + ((e && e.message) || 'unknown error'))
   }

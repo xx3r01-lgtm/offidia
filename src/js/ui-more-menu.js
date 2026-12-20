@@ -28,18 +28,24 @@ function inlineMd(html) {
   return walk(d)
 }
 function pageToMarkdown(p) {
-  const head = '# ' + (p.title || tt('제목 없음')) + '\n\n'
+  const head = '# ' + (richTitle(p) ? inlineMd(richTitle(p)) : p.title || tt('제목 없음')) + '\n\n' // 서식 제목(page-title.js)
   if (p.db) return head + dbToMarkdown(p) + '\n'
   const props = isRowPage(p) ? rowPropsMarkdown(p) : ''
   return head + (props ? props + '\n\n' : '') + blocksToMarkdown(p.blocks) + '\n'
+}
+/** list[i]의 자식(더 깊이 들여쓴 블록)이 끝나는 자리 */
+function kidsEnd(list, i) {
+  let j = i + 1
+  while (j < list.length && indentOf(list[j]) > indentOf(list[i])) j++
+  return j
 }
 function blocksToMarkdown(list) {
   list = flattenBoxes(exportFlatten(list))
   const base = list.length ? Math.min(...list.map(indentOf)) : 0, all = list
   const out = []
   let prevList = false
-  for (const b of list) {
-    const pad = '  '.repeat(Math.max(0, indentOf(b) - base)), t = inlineMd(b.html)
+  for (let i = 0; i < all.length; i++) {
+    const b = all[i], pad = '  '.repeat(Math.max(0, indentOf(b) - base)), t = inlineMd(b.html)
     let line, list = false
     switch (b.type) {
       case 'h1': line = '# ' + t; break
@@ -49,7 +55,12 @@ function blocksToMarkdown(list) {
       case 'number': line = pad + '1. ' + mdLineEsc(t, true); list = true; break
       case 'todo': line = pad + `- [${b.checked ? 'x' : ' '}] ` + t; list = true; break
       case 'quote': line = pad + '> ' + t; break
-      case 'callout': line = pad + `> ${iconText(b.icon, '💡')} ` + t; break
+      case 'callout': { // 안쪽 블록도 인용 안에(노션의 콜아웃은 상자 안에 어떤 블록이든 둔다). 글 다음 빈 인용 줄로 나눈다
+        const j = kidsEnd(all, i), q = (s) => s.split('\n').map((l) => pad + (l ? '> ' + l : '>')).join('\n')
+        line = q(`${iconText(b.icon, '💡')} ` + mdLineEsc(t)) + (j > i + 1 ? '\n' + pad + '>\n' + q(blocksToMarkdown(all.slice(i + 1, j))) : '')
+        i = j - 1
+        break
+      }
       case 'code': line = '```' + (b.lang || '') + '\n' + (b.text || '') + '\n```' + (b.caption ? '\n\n' + inlineMd(b.caption) : ''); break
       case 'divider': line = '---'; break
       case 'button': line = pad + '`[' + buttonText(b) + ']`'; break
@@ -78,8 +89,8 @@ function blocksToHtml(list) {
       else break
     }
   }
-  for (const b of list) {
-    const ind = Math.max(0, indentOf(b) - base), html = b.html || ''
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i], ind = Math.max(0, indentOf(b) - base), html = b.html || ''
     const tag = b.type === 'number' ? 'ol' : LIST_TYPES.has(b.type) ? 'ul' : ''
     if (tag) {
       closeTo(ind, tag)
@@ -91,7 +102,12 @@ function blocksToHtml(list) {
     switch (b.type) {
       case 'h1': case 'h2': case 'h3': out += `<${b.type}>${html}</${b.type}>`; break
       case 'quote': out += `<blockquote>${html}</blockquote>`; break
-      case 'callout': out += `<aside>${escapeHtml(iconText(b.icon, '💡'))} ${html}</aside>`; break
+      case 'callout': { // 안쪽 블록은 상자 안에(가져오기의 wrap이 .kids를 자식 블록으로 읽는다)
+        const j = kidsEnd(list, i)
+        out += `<aside>${escapeHtml(iconText(b.icon, '💡'))} ${html}${j > i + 1 ? `<div class="kids">${blocksToHtml(list.slice(i + 1, j))}</div>` : ''}</aside>`
+        i = j - 1
+        break
+      }
       case 'code': out += `<pre><code${b.lang ? ` class="language-${escapeHtml(b.lang)}"` : ''}>${escapeHtml(b.text || '')}</code></pre>${b.caption ? `<p><small>${b.caption}</small></p>` : ''}`; break
       case 'divider': out += '<hr>'; break
       case 'button': out += `<p>[${escapeHtml(buttonText(b))}]</p>`; break
@@ -115,6 +131,7 @@ function openMoreMenu(anchor) {
     { label: tt('댓글 보기'), icon: '💬', hint: cmCountHint(), action: () => cmOpenPanel(anchor) },
     { label: tt('이 페이지를 Markdown으로 복사'), icon: 'M', action: () => copyText(pageToMarkdown(curPage()), tt('Markdown을 복사했습니다')) },
     ...moreMenuPageX(),
+    ...plgMenuItems(anchor), // 플러그인의 명령(plugins-runtime.js) — 결과 알림은 이 ⋯ 단추 밑에
     hiddenDocumentMenuItem(anchor),
   ].filter(Boolean), { keyboard: true })
   decorateMoreMenu(anchor)
@@ -128,33 +145,28 @@ function hiddenDocumentMenuItem(anchor) {
 function openDocumentMenu(anchor) {
   const rect = (anchor === ui.wsName ? anchor.closest('.ws') : anchor).getBoundingClientRect()
   const items = [
+    // 테마 · 언어 · AI · 업데이트 같은 앱 설정은 설정 창 하나에 모았다(settings.js). 다른 언어를 쓰는 사람도 찾게 영어를 함께 적는다
+    { label: tt('설정') + (UI_LANG === 'en' ? '' : ' · Settings'), icon: 'settings', hint: tt('테마 · 언어 · AI · 업데이트') + ' · ' + shortcutLabel('Ctrl+,'), action: () => openSettings() },
     { section: tt('문서') },
     { label: tt('이름 바꾸기'), icon: '✎', action: beginDocRename },
     S.mode === 'edit' && { label: tt('아이콘 바꾸기'), icon: 'smile', action: () => pickDocIcon(anchor === ui.wsName ? ui.wsIcon : anchor) },
     S.mode === 'edit' && peopleOf().length && { label: tt('구성원…'), icon: 'users', hint: tt('이름 고치기'), action: () => void openPeopleDialog() },
-    { section: tt('설정') },
-    ...moreMenuExtra(anchor),
-    { label: tt('개인정보처리방침'), icon: 'lock', action: () => window.open('https://cr545l.github.io/offidia/privacy.html', '_blank', 'noopener') },
-    mermaidCdnItem(),
     { section: tt('문서 작업') },
     { label: tt('새 문서…'), icon: 'square-pen', hint: tt('빈 문서 · 독립된 파일'), action: startNewDocument },
     { label: tt('사본 다운로드'), icon: 'save', hint: tt('지금 내용이 담긴 새 HTML 파일'), action: downloadCopy },
     S.mode === 'edit' && { label: tt('문서 나누기…'), icon: 'copy', hint: tt('페이지 일부를 새 HTML 파일로 옮기기'), action: () => void splitFlow() },
-    { label: tt('내보내기…'), icon: 'upload', hint: 'Markdown · HTML · PDF', action: openExportDialog },
+    { label: tt('내보내기…'), icon: 'upload', hint: 'offidia · Markdown · PDF', action: openExportDialog },
     { label: tt('가져오기…'), icon: 'download', hint: tt('Markdown · 노션(zip · API) · Word · Evernote · offidia 문서'), action: openImportDialog },
     ...moreMenuDocX(),
     ((!F.handle && cloudLink()) || (S.mode === 'view' && F.handle?.cloud)) && { label: cloudLocalEditLabel(), icon: 'cloud-off', action: cloudEditLocally },
     // 잇기만 여기에. 파일을 쓸 수 있는 브라우저나 WebDAV 서버가 내준 페이지는 연결 안내(파일 선택 · 서버 · 클라우드…), 아니면 바로 클라우드.
     // 이은 뒤의 메뉴(끊기 · 열 때 바로 연결)는 오른쪽 위 상태 표시를 눌러 연다(sync-file.js의 openConnMenu).
     (!F.handle || window.offidiaMobile) && { label: tt('클라우드 / 파일 / WebDAV에 연결…'), icon: 'cloud', hint: tt('실시간 저장'), action: () => {
-      const connections = window.offidiaMobile?.connectionMenu() ?? [
-        { label: tt('클라우드 / 파일에 연결…'), icon: 'cloud', action: async () => {
-          if (await (hasFsa || davMaybe() ? connectFlow() : cloudConnectFlow(cloudLink()))) setMode('edit')
-        } },
-        { label: tt('WebDAV 주소로 연결'), icon: 'cloud', action: async () => {
-          if (await davConnectAddress()) setMode('edit')
-        } },
-      ]
+      if (!window.offidiaMobile) {
+        void cloudConnectFlow(cloudLink(), null, true).then(ok => { if (ok) setMode('edit') })
+        return
+      }
+      const connections = window.offidiaMobile.connectionMenu()
       openMenu(rect, connections.filter(Boolean), { keyboard: true, cls: 'doc-menu' })
     } },
   ]

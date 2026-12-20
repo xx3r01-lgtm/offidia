@@ -1,5 +1,5 @@
 // 데이터베이스 여러 칸 · 여러 행 고르기: 표 왼쪽 빈 곳에서 끌어 행 고르기(전체 페이지 DB · 인라인 DB),
-// 칸에서 끌기 · Shift+클릭 · 화살표로 칸 범위 고르기, 고른 칸 한꺼번에 바꾸기(글자 · 숫자 · 상태 · 체크박스), 지우기 · 복사 · 붙여넣기
+// 칸에서 끌기 · Shift+클릭 · 화살표로 칸 범위 고르기, 노션처럼 고른 칸 클릭 · Enter는 한 칸만 편집 · Ctrl+D 처음 칸 값으로 채우기, 지우기 · 복사 · 붙여넣기
 const { ok, boot } = require('./lib/db-full-env')
 const ST = [{ id: 'o1', name: '할 일', color: 'default', group: 'todo' }, { id: 'o2', name: '진행', color: 'blue', group: 'doing' }, { id: 'o3', name: '완료', color: 'green', group: 'done' }]
 const row = (id, title, props) => ({ id, title, icon: '', parent: 'D', blocks: [], props })
@@ -20,6 +20,9 @@ const DOC = {
   const { page, E, J, w8, center } = t
   const cell = (r, p) => `.db-tr[data-row="${r}"] .db-td[data-prop="${p}"]`
   const csel = () => J(`Array.from(document.querySelectorAll('.db-td.csel')).map((td) => td.dataset.row + ':' + td.dataset.prop)`)
+  const anchors = () => J(`Array.from(document.querySelectorAll('.db-td.ca')).map((td) => td.dataset.row + ':' + td.dataset.prop)`)
+  const vals = async (p, ...rs) => { const out = []; for (const r of rs) out.push(await val(r, p)); return JSON.stringify(out) }
+  const editorRow = () => J(`document.querySelector('.db-cell-input')?.closest('.db-td')?.dataset.row || null`)
   const checked = () => J(`Array.from(document.querySelectorAll('.db-tr[data-row].sel')).map((tr) => tr.dataset.row)`)
   const val = (r, p) => J(`(() => { const d = dbPageOf('D'), row = pageById(${JSON.stringify(r)}); return propVal(row, propById(d, ${JSON.stringify(p)})) ?? null })()`)
   const dragCells = async (a, b) => {
@@ -79,32 +82,45 @@ const DOC = {
   ok(JSON.stringify(await csel()) === '["r1:num","r2:num","r3:num"]', 'dragging across cells selects a cell range', await csel())
   ok((await page.locator('.db-cell-input').count()) === 0 && (await page.locator('.dbpop').count()) === 0, 'no cell editor opens after the drag')
   ok(await J(`document.activeElement === sink`), 'keys go to the selection sink')
-  // 고른 칸을 다시 누르면 그 열 전부를 한꺼번에(숫자)
+  // 노션처럼: 고른 칸은 칠하고, 테두리는 처음 고른 칸에만(범위 둘레 테두리 없음)
+  ok(JSON.stringify(await anchors()) === '["r1:num"]', 'only the first selected cell is outlined', await anchors())
+  ok(await J(`getComputedStyle(document.querySelector('.db-td.csel:not(.ca)'), '::after').content`) === 'none', 'other selected cells have no outline')
+  // 노션처럼: 고른 칸을 다시 누르면 범위가 풀리고 그 칸 하나만 편집한다(한꺼번에 입력 칸이 뜨지 않는다)
   await page.click(cell('r2', 'num')); await w8(100)
-  ok((await page.locator('.db-cell-input').count()) === 1 && (await J(`document.querySelector('.db-cell-input').placeholder`)).includes('3'), 'clicking a selected cell opens a bulk input', await J(`document.querySelector('.db-cell-input')?.placeholder`))
-  await page.keyboard.type('7'); await page.keyboard.press('Enter'); await w8(200)
-  ok(JSON.stringify([await val('r1', 'num'), await val('r2', 'num'), await val('r3', 'num'), await val('r4', 'num')]) === '[7,7,7,4]', 'bulk number edit applies to the selected rows only')
-  ok((await csel()).length === 3, 'selection stays after the bulk edit', await csel())
+  ok((await csel()).length === 0 && (await page.locator('.db-cell-input').count()) === 1 && (await editorRow()) === 'r2', 'clicking a selected cell clears the range and edits just that cell', [await csel(), await editorRow()])
+  ok(!(await J(`document.querySelector('.db-cell-input').placeholder`)), 'no bulk placeholder in the editor')
+  await page.fill('.db-cell-input', '7'); await page.keyboard.press('Enter'); await w8(200)
+  ok((await vals('num', 'r1', 'r2', 'r3', 'r4')) === '[1,7,3,4]', 'only the clicked cell changes', await vals('num', 'r1', 'r2', 'r3', 'r4'))
   await page.keyboard.press('Control+z'); await w8(250)
-  ok(JSON.stringify([await val('r1', 'num'), await val('r2', 'num'), await val('r3', 'num')]) === '[1,2,3]', 'one undo restores every cell of the bulk edit')
-  // 상태(선택류): 팝오버에서 고르면 모두에
+  ok((await val('r2', 'num')) === 2, 'undo restores the clicked cell')
+  // Ctrl+D(노션처럼): 처음 고른 칸 값으로 나머지를 채운다 — 위로 끌어 고르면 아래 칸이 처음 칸
+  await dragCells(cell('r3', 'num'), cell('r1', 'num'))
+  ok(JSON.stringify(await anchors()) === '["r3:num"]', 'dragging upward: the start cell is outlined', await anchors())
+  await page.keyboard.press('Control+d'); await w8(200)
+  ok((await vals('num', 'r1', 'r2', 'r3', 'r4')) === '[3,3,3,4]', 'Ctrl+D fills the range with the first selected cell value', await vals('num', 'r1', 'r2', 'r3', 'r4'))
+  ok((await csel()).length === 3, 'selection stays after Ctrl+D', await csel())
+  await page.keyboard.press('Control+z'); await w8(250)
+  ok((await vals('num', 'r1', 'r2', 'r3')) === '[1,2,3]', 'one undo restores every cell of Ctrl+D')
+  // 상태: Enter는 처음 고른 칸 하나의 고르기 창만 연다
   await dragCells(cell('r1', 'st'), cell('r3', 'st'))
-  await page.click(cell('r1', 'st')); await w8(150)
-  ok((await page.locator('.dbpop .bpop').count()) === 1, 'bulk popover opens for a status column')
-  await page.click('.dbpop .bpop .oi:has-text("완료")'); await w8(200)
-  ok(JSON.stringify([await val('r1', 'st'), await val('r2', 'st'), await val('r3', 'st'), await val('r4', 'st')]) === '["o3","o3","o3","o1"]', 'bulk status edit')
-  // 체크박스: 누른 칸의 반대로 모두
+  await page.keyboard.press('Enter'); await w8(150)
+  ok((await csel()).length === 0 && (await page.locator('.dbpop').count()) === 1 && (await page.locator('.dbpop .bpop').count()) === 0, 'Enter on a status range opens the picker of the first cell only (no bulk popover)')
+  await page.click('.dbpop .oi:has-text("완료")'); await w8(200)
+  if (await page.locator('.dbpop').count()) { await page.keyboard.press('Escape'); await w8(80) }
+  ok((await vals('st', 'r1', 'r2', 'r3', 'r4')) === '["o3","o2","o1","o1"]', 'Enter + pick changes the first cell only', await vals('st', 'r1', 'r2', 'r3', 'r4'))
+  await dragCells(cell('r1', 'st'), cell('r3', 'st'))
+  await page.keyboard.press('Control+d'); await w8(200)
+  ok((await vals('st', 'r1', 'r2', 'r3', 'r4')) === '["o3","o3","o3","o1"]', 'Ctrl+D copies a status to the selected cells', await vals('st', 'r1', 'r2', 'r3', 'r4'))
+  // 체크박스: 고른 칸을 누르면 그 칸만 바뀐다
   await dragCells(cell('r1', 'ck'), cell('r3', 'ck'))
-  await page.click(cell('r2', 'ck')); await w8(200) // r2는 체크됨 → 모두 해제
-  ok(JSON.stringify([await val('r1', 'ck'), await val('r2', 'ck'), await val('r3', 'ck')]) === '[null,null,null]', 'bulk checkbox: all set to the opposite of the clicked cell', [await val('r1', 'ck'), await val('r2', 'ck'), await val('r3', 'ck')])
   await page.click(cell('r1', 'ck')); await w8(200)
-  ok(JSON.stringify([await val('r1', 'ck'), await val('r2', 'ck'), await val('r3', 'ck')]) === '[true,true,true]', 'bulk checkbox: check all')
-  // 글자: Enter → 고른 칸 모두
+  ok((await vals('ck', 'r1', 'r2', 'r3')) === '[true,true,null]', 'clicking a selected checkbox toggles only that cell', await vals('ck', 'r1', 'r2', 'r3'))
+  // 글자: Enter → 처음 고른 칸 하나만
   await dragCells(cell('r4', 'tx'), cell('r5', 'tx'))
   await page.keyboard.press('Enter'); await w8(100)
-  ok((await page.locator('.db-cell-input').count()) === 1, 'Enter opens the bulk editor')
-  await page.keyboard.type('같음'); await page.keyboard.press('Enter'); await w8(200)
-  ok(JSON.stringify([await val('r3', 'tx'), await val('r4', 'tx'), await val('r5', 'tx')]) === '["c","같음","같음"]', 'bulk text edit with Enter')
+  ok((await page.locator('.db-cell-input').count()) === 1 && (await editorRow()) === 'r4' && (await csel()).length === 0, 'Enter on a text range edits the first cell only', [await editorRow(), await csel()])
+  await page.fill('.db-cell-input', '같음'); await page.keyboard.press('Enter'); await w8(200)
+  ok((await vals('tx', 'r3', 'r4', 'r5')) === '["c","같음","e"]', 'Enter edit changes the first cell only', await vals('tx', 'r3', 'r4', 'r5'))
 
   // ---- 3. 여러 열 · Delete · 읽기 전용 열은 그대로 ----
   await dragCells(cell('r4', 'num'), cell('r5', 'fx'))
@@ -112,7 +128,7 @@ const DOC = {
   await page.keyboard.press('Delete'); await w8(200)
   ok(JSON.stringify([await val('r4', 'num'), await val('r5', 'num'), await val('r4', 'ck'), await val('r5', 'tx'), await val('r3', 'num')]) === '[null,null,null,null,3]', 'Delete clears the selected cells', [await val('r4', 'num'), await val('r5', 'num'), await val('r4', 'ck'), await val('r5', 'tx')])
   await page.keyboard.press('Control+z'); await w8(250)
-  ok((await val('r4', 'num')) === 4 && (await val('r5', 'tx')) === '같음', 'undo restores the cleared cells')
+  ok((await val('r4', 'num')) === 4 && (await val('r4', 'tx')) === '같음' && (await val('r5', 'tx')) === 'e', 'undo restores the cleared cells')
 
   // ---- 4. 복사 · 붙여넣기(탭으로 나눈 글) ----
   await dragCells(cell('r1', 'title'), cell('r2', 'num'))

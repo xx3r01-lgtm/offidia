@@ -1,5 +1,6 @@
-// AI 프로바이더 설정: ⋯ 메뉴 › 설정 › AI 프로바이더. OpenAI · OpenRouter 키와 기본 모델을 이 브라우저(localStorage)에만 저장하고
-// 문서 · 저장 파일에는 넣지 않는다(로컬 모델 칸은 ai-local.test.js). 연결 확인은 프로바이더 주소를 가로채 가짜 응답으로 본다(네트워크를 쓰지 않는다).
+// AI 프로바이더 설정: 설정 창 › AI 에 칸이 바로 있다(따로 뜨는 대화상자 없음). OpenAI · OpenRouter 키와 기본 모델을 고치면 곧바로
+// 이 브라우저(localStorage)에만 저장하고 문서 · 저장 파일에는 넣지 않는다(로컬 모델 칸은 ai-local.test.js, Anthropic은 ai-anthropic.test.js).
+// 연결 확인은 프로바이더 주소를 가로채 가짜 응답으로 본다(네트워크를 쓰지 않는다).
 const H = require('./lib/harness'), { ok, eq } = H
 const OPENAI_KEY = 'sk-test-openai-1234567890abcd'
 const OR_KEY = 'sk-or-v1-test-openrouter-wxyz'
@@ -32,50 +33,56 @@ const LS = 'offidia:ai-providers'
     return json(route, 404, { error: { message: 'not found' } })
   })
 
-  const openMore = async () => { await page.click('.ws-name'); await page.waitForSelector('.menu') }
-  const openDialog = async () => {
-    await openMore()
-    await page.click('.menu .item:has-text("AI 프로바이더")')
-    await page.waitForSelector('.modal.ai-modal')
+  // 설정 창 › AI (이미 떠 있으면 그대로)
+  const openSettingsAi = async () => {
+    if (!(await page.$('.modal.st'))) { await page.click('.ws-actions .ws-settings'); await page.waitForSelector('.modal.st') }
+    await page.click('.st-item[data-page="ai"]')
   }
+  const closeSettings = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' }) }
+  const aiRow = () => page.locator('.st-row[data-key="ai"]').textContent()
   const sec = (id) => `.ai-prov[data-provider="${id}"]`
   const msg = (id) => page.locator(`${sec(id)} .ai-msg`).textContent()
+  const state = (id) => page.locator(`${sec(id)} .ai-state`).textContent()
   const waitMsg = (id, re) => page.waitForFunction(([s, r]) => new RegExp(r).test((document.querySelector(s + ' .ai-msg') || {}).textContent || ''), [sec(id), re.source])
+  const rev0 = await page.evaluate(() => window.offidia.status().rev)
 
-  // ---- 메뉴 항목 ----
-  await openMore()
-  const item = await page.evaluate(() => { const it = [...document.querySelectorAll('.menu .item')].find((e) => e.textContent.includes('AI 프로바이더')); return it && { text: it.textContent, icon: (it.querySelector('.ic svg') || {}).dataset?.icon } })
-  ok(item && /키를 넣지 않음/.test(item.text), 'menu: AI 프로바이더 item shows "no key" hint', item)
-  eq('menu: item uses key-round icon', item && item.icon, 'key-round')
-  await page.keyboard.press('Escape')
-
-  // ---- 대화상자 ----
-  await openDialog()
-  eq('dialog: provider sections (cloud two + local)', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((e) => e.dataset.provider)), ['openai', 'openrouter', 'local'])
-  eq('dialog: key inputs are password fields', await page.evaluate(() => [...document.querySelectorAll('.ai-key')].map((e) => e.type)), ['password', 'password', 'password'])
-  ok(await page.evaluate(() => document.activeElement && document.activeElement.matches('.ai-prov[data-provider="openai"] .ai-key')), 'dialog: focus starts in the first empty key field')
-  ok(await page.evaluate(() => [...document.querySelectorAll('.ai-verify')].every((b) => b.disabled)), 'dialog: verify is disabled without a key')
+  // ---- 설정 창의 AI 분류: 고르기 칸과 프로바이더마다의 칸이 바로 있다 ----
+  await openSettingsAi()
+  const item = await aiRow()
+  ok(/AI 프로바이더/.test(item) && /키를 넣지 않음/.test(item), 'settings: AI 프로바이더 row shows "no key"', item)
+  eq('settings: AI page uses the sparkles icon', await page.evaluate(() => document.querySelector('.st-item[data-page="ai"] svg')?.dataset.icon), 'sparkles')
+  ok((await n('.modal')) === 1 && (await n('.modal.ai-modal')) === 0, 'inline: no separate dialog')
+  eq('inline: provider sections (cloud three + local)', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((e) => e.dataset.provider)), ['openai', 'openrouter', 'anthropic', 'local'])
+  eq('inline: rows', await page.evaluate(() => [...document.querySelectorAll('.st-main .st-row')].map((r) => r.dataset.key)),
+    ['ai', 'ai-openai-key', 'ai-openai-model', 'ai-openrouter-key', 'ai-openrouter-model', 'ai-anthropic-key', 'ai-anthropic-model', 'ai-local-base', 'ai-local-key', 'ai-local-model'])
+  eq('inline: default provider choices', await page.evaluate(() => [...document.querySelectorAll('.st-row[data-key="ai"] select.ai-active option')].map((o) => o.value)), ['openai', 'openrouter', 'anthropic', 'local'])
+  eq('inline: key inputs are password fields', await page.evaluate(() => [...document.querySelectorAll('.ai-key')].map((e) => e.type)), ['password', 'password', 'password', 'password'])
+  ok(await page.evaluate(() => [...document.querySelectorAll('.ai-verify')].every((b) => b.disabled)), 'inline: verify is disabled without a key')
   const links = await page.evaluate(() => [...document.querySelectorAll('.ai-link')].map((a) => [a.href, a.target, a.rel]))
-  ok(links.length === 2 && links.every(([href, t, rel]) => /^https:\/\//.test(href) && t === '_blank' && /noopener/.test(rel)), 'dialog: key pages open in a new tab with noopener', links)
+  ok(links.length === 3 && links.every(([href, t, rel]) => /^https:\/\//.test(href) && t === '_blank' && /noopener/.test(rel)), 'inline: key pages open in a new tab with noopener', links)
+  ok(/공용 컴퓨터/.test(await page.locator('.st-main .st-foot').textContent()), 'inline: storage note under the sections')
   await page.screenshot({ path: H.tmp('shot-ai-empty.png') })
 
-  // 보이기 단추
+  // 넣으면 곧바로 저장(저장 단추 없음) · 보이기 단추
   await page.fill(`${sec('openai')} .ai-key`, OPENAI_KEY)
+  eq('autosave: typing a key saves it right away', await ls(), { openai: { key: OPENAI_KEY }, active: 'openai' })
+  ok(/OpenAI 사용 중/.test(await aiRow()), 'autosave: the status line follows', await aiRow())
+  ok(/저장된 키 …abcd/.test(await state('openai')), 'state: only the last four characters', await state('openai'))
   await page.click(`${sec('openai')} .ai-eye`)
   eq('eye: shows the key as text', await page.getAttribute(`${sec('openai')} .ai-key`, 'type'), 'text')
   await page.click(`${sec('openai')} .ai-eye`)
   eq('eye: hides it again', await page.getAttribute(`${sec('openai')} .ai-key`, 'type'), 'password')
-  ok(/새 키 …abcd/.test(await page.locator(`${sec('openai')} .ai-state`).textContent()), 'state: new key shows only the last four characters', await page.locator(`${sec('openai')} .ai-state`).textContent())
 
   // 다른 곳의 키처럼 보이면 알린다
   await page.fill(`${sec('openrouter')} .ai-key`, OPENAI_KEY)
   ok(/OpenAI 키처럼/.test(await msg('openrouter')), 'warn: OpenAI-looking key in the OpenRouter field', await msg('openrouter'))
   await page.fill(`${sec('openrouter')} .ai-key`, 'sk-or-wrong')
 
-  // 연결 확인: OpenAI 성공 → 모델 목록
-  await page.click(`${sec('openai')} .ai-verify`)
+  // 연결 확인: 키 칸의 Enter. OpenAI 성공 → 모델 목록
+  await page.focus(`${sec('openai')} .ai-key`)
+  await page.keyboard.press('Enter')
   await waitMsg('openai', /연결됨|HTTP|맞지|연결하지/)
-  ok(/연결됨 · 모델 3개/.test(await msg('openai')), 'verify openai: success with model count', await msg('openai'))
+  ok(/연결됨 · 모델 3개/.test(await msg('openai')), 'verify openai (Enter): success with model count', await msg('openai'))
   eq('verify openai: datalist filled (sorted)', await page.evaluate(() => [...document.querySelectorAll('#ai-models-openai option')].map((o) => o.value)), ['gpt-a', 'gpt-b', 'text-embed'])
   ok(seen.some((r) => r.url === 'https://api.openai.com/v1/models' && r.auth === 'Bearer ' + OPENAI_KEY), 'verify openai: key sent as a bearer token to api.openai.com', seen)
   // 연결 확인: OpenRouter 실패(401)
@@ -89,28 +96,16 @@ const LS = 'offidia:ai-providers'
   ok(/연결됨 · 남은 한도 \$8\.5 · 모델 2개/.test(await msg('openrouter')), 'verify openrouter: success with remaining limit and models', await msg('openrouter'))
   ok(!seen.some((r) => r.url.endsWith('/api/v1/models') && r.auth), 'verify openrouter: public model list is fetched without the key', seen.filter((r) => r.url.endsWith('/models')))
   ok(seen.every((r) => (r.auth.includes(OPENAI_KEY) ? r.url.startsWith('https://api.openai.com/') : true) && (r.auth.includes(OR_KEY) ? r.url.startsWith('https://openrouter.ai/') : true)), 'verify: each key goes only to its own provider', seen)
+
+  // 기본 프로바이더 고르기 · 모델: 곧바로 저장되고 줄 설명이 바뀐다
   await page.fill(`${sec('openrouter')} .ai-model`, 'anthropic/claude-x')
   await page.selectOption('.ai-active', 'openrouter')
+  ok(/OpenRouter 사용 중 · anthropic\/claude-x/.test(await aiRow()), 'active: the row names the chosen provider and model', await aiRow())
   await page.screenshot({ path: H.tmp('shot-ai-filled.png') })
-
-  // 취소하면 저장하지 않는다
-  await page.keyboard.press('Escape')
-  await page.waitForSelector('.modal.ai-modal', { state: 'detached' })
-  eq('cancel: nothing saved', await ls(), null)
-
-  // ---- 저장 ----
-  const rev0 = await page.evaluate(() => window.offidia.status().rev)
-  await openDialog()
-  eq('reopen after cancel: fields are empty again', await page.inputValue(`${sec('openai')} .ai-key`), '')
   await page.fill(`${sec('openai')} .ai-key`, '  ' + OPENAI_KEY + '  ')
   await page.fill(`${sec('openai')} .ai-model`, 'gpt-a')
-  await page.fill(`${sec('openrouter')} .ai-key`, OR_KEY)
-  await page.selectOption('.ai-active', 'openrouter')
-  await page.focus(`${sec('openai')} .ai-key`)
-  await page.keyboard.press('Enter') // 키 칸의 Enter = 저장
-  await page.waitForSelector('.modal.ai-modal', { state: 'detached' })
+  await page.fill(`${sec('openrouter')} .ai-model`, '')
   eq('save: settings in localStorage (trimmed)', await ls(), { openai: { key: OPENAI_KEY, model: 'gpt-a' }, openrouter: { key: OR_KEY }, active: 'openrouter' })
-  ok(/OpenRouter 사용 중/.test(await page.locator('.toast').textContent()), 'save: toast names the active provider', await page.locator('.toast').textContent())
   eq('aiProvider(): active provider', await ev('aiProvider()'), { id: 'openrouter', name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', key: OR_KEY, model: '' })
   eq('aiProvider("openai"): a specific provider', await ev('aiProvider("openai").model'), 'gpt-a')
   eq('aiHeaders(): bearer + json', await ev('aiHeaders(aiProvider())'), { Authorization: 'Bearer ' + OR_KEY, 'Content-Type': 'application/json' })
@@ -125,49 +120,62 @@ const LS = 'offidia:ai-providers'
   ok(!files.includes(OPENAI_KEY) && !files.includes(OR_KEY), 'no leak: keys are not in exported files')
   eq('no doc change: saving settings does not touch the document', await page.evaluate(() => window.offidia.status().rev), rev0)
 
-  // 메뉴 힌트
-  await openMore()
-  ok(/OpenRouter 사용 중/.test(await page.locator('.menu .item:has-text("AI 프로바이더")').textContent()), 'menu: hint shows the active provider')
-  await page.keyboard.press('Escape')
-
-  // 다시 열면 저장된 값
-  await openDialog()
-  eq('reopen: saved values restored', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((s) => [s.querySelector('.ai-key').value, s.querySelector('.ai-model').value])), [[OPENAI_KEY, 'gpt-a'], [OR_KEY, ''], ['', '']])
+  // 닫았다 다시 열면 저장된 값
+  await closeSettings()
+  await openSettingsAi()
+  ok(/OpenRouter 사용 중/.test(await aiRow()), 'reopen: row shows the active provider')
+  eq('reopen: saved values restored', await page.evaluate(() => [...document.querySelectorAll('.ai-prov')].map((s) => [s.querySelector('.ai-key').value, s.querySelector('.ai-model').value])), [[OPENAI_KEY, 'gpt-a'], [OR_KEY, ''], ['', ''], ['', '']])
   eq('reopen: active provider restored', await page.inputValue('.ai-active'), 'openrouter')
-  ok(/저장된 키 …abcd/.test(await page.locator(`${sec('openai')} .ai-state`).textContent()), 'reopen: state shows the saved key tail')
+  ok(/저장된 키 …abcd/.test(await state('openai')), 'reopen: state shows the saved key tail')
 
   // 고른 곳의 키를 지우면 키가 있는 곳이 기본이 된다
   await page.click(`${sec('openrouter')} .ai-clear`)
-  ok(/저장하면 키를 지웁니다/.test(await page.locator(`${sec('openrouter')} .ai-state`).textContent()), 'clear: state warns the key will be removed on save')
-  await page.click('.modal .acts button.primary')
-  await page.waitForSelector('.modal.ai-modal', { state: 'detached' })
+  ok(/키 없음/.test(await state('openrouter')), 'clear: state says no key')
   eq('clear: active falls back to the provider that has a key', await ls(), { openai: { key: OPENAI_KEY, model: 'gpt-a' }, active: 'openai' })
+  eq('clear: the select follows', await page.inputValue('.ai-active'), 'openai')
+  // 고르기 칸에서 비어 있는 곳을 직접 고르면 그대로 두고, 채워 둔 곳을 쓰는 까닭을 적는다
+  await page.selectOption('.ai-active', 'anthropic')
+  eq('pick an empty provider: kept as chosen', [(await ls()).active, await ev('aiProvider().id')], ['anthropic', 'openai'])
+  ok(/OpenAI 사용 중 · gpt-a/.test(await aiRow()) && /Anthropic 설정이 비어 있어 쓰지 않습니다/.test(await aiRow()), 'pick an empty provider: the row explains', await aiRow())
+  await page.selectOption('.ai-active', 'openai')
 
   // 모두 지우면 저장 자리도 지운다
-  await openDialog()
   await page.click(`${sec('openai')} .ai-clear`)
-  await page.click('.modal .acts button.primary')
-  await page.waitForSelector('.modal.ai-modal', { state: 'detached' })
   eq('clear all: localStorage entry removed', await ls(), null)
   eq('clear all: aiProvider() is null', await ev('aiProvider()'), null)
+  ok(/키를 넣지 않음/.test(await aiRow()), 'clear all: row says no key')
+
+  // 설정 찾기: 구획 머리에 분류 › 프로바이더
+  await page.fill('.st-search', 'openai key')
+  eq('search: the OpenAI key row', await page.evaluate(() => [...document.querySelectorAll('.st-main .st-row')].map((r) => r.dataset.key)), ['ai-openai-key'])
+  eq('search: heading names the provider', await page.locator('.st-main .st-sec h3').first().textContent(), 'AI › OpenAI')
+  await page.fill('.st-search', '')
+
+  // openAiSettings(): 설정 창 › AI 로 열고 채울 칸(쓰려는 곳의 키)에 초점
+  await closeSettings()
+  await ev('void openAiSettings()')
+  await page.waitForSelector('.modal.st')
+  eq('openAiSettings(): opens the AI page', await page.locator('.st-main .st-title').textContent(), 'AI')
+  ok(await page.evaluate(() => document.activeElement && document.activeElement.matches('.ai-prov[data-provider="openai"] .ai-key')), 'openAiSettings(): focus in the empty key field')
+  await closeSettings()
 
   // 망가진 저장 값도 견딘다
   await page.evaluate((k) => localStorage.setItem(k, '{"active":"nope","openai":{"key":42},"openrouter":"x"}'), LS)
-  eq('robust: malformed storage reads as empty', await ev('aiSettings()'), { active: '', openai: { key: '', model: '' }, openrouter: { key: '', model: '' }, local: { key: '', model: '', base: '' } })
+  eq('robust: malformed storage reads as empty', await ev('aiSettings()'), { active: '', openai: { key: '', model: '' }, openrouter: { key: '', model: '' }, anthropic: { key: '', model: '' }, local: { key: '', model: '', base: '' } })
   await page.evaluate((k) => localStorage.removeItem(k), LS)
 
-  // 보기 모드에서도 열린다(이 브라우저 설정)
+  // 보기 모드에서도 고친다(이 브라우저 설정)
   await page.evaluate(() => window.offidia.setMode('view'))
   await page.waitForSelector('body:not(.editing)')
-  await openDialog()
-  ok((await n('.ai-prov')) === 3, 'view mode: dialog opens')
-  await page.keyboard.press('Escape')
+  await openSettingsAi()
+  ok((await n('.ai-prov')) === 4 && !(await page.evaluate(() => document.querySelector('.ai-prov .ai-key').disabled)), 'view mode: fields are there and editable')
+  await closeSettings()
   ok(!errs.length, 'no console errors (light)', errs.slice(0, 5))
 
-  // 어두운 화면: 대화상자 모양
+  // 어두운 화면: 칸 모양
   const D = await H.open({ name: 'dark.html', colorScheme: 'dark' })
-  await D.page.click('.ws-name'); await D.page.waitForSelector('.menu')
-  await D.page.click('.menu .item:has-text("AI 프로바이더")'); await D.page.waitForSelector('.modal.ai-modal')
+  await D.page.click('.ws-actions .ws-settings'); await D.page.waitForSelector('.modal.st')
+  await D.page.click('.st-item[data-page="ai"]'); await D.page.waitForSelector('.ai-prov .ai-key')
   const look = await D.page.evaluate(() => ({ input: getComputedStyle(document.querySelector('.ai-key')).backgroundColor, color: getComputedStyle(document.querySelector('.ai-key')).color }))
   const lum = (c) => (c.match(/\d+/g) || []).slice(0, 3).reduce((a, b) => a + +b, 0)
   ok(lum(look.input) < 200 && lum(look.color) > 400, 'dark: key field is dark with light text', look)

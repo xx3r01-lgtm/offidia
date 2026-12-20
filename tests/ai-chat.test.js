@@ -47,11 +47,12 @@ const KEY = 'sk-test-openai-1234567890abcd'
   ok(await page.evaluate(() => [...document.querySelectorAll('.ai-sug svg')].every((s) => s.innerHTML.length > 20)), 'suggestions: every icon is drawn')
   ok(/프로바이더 설정 필요/.test(await page.locator('.ai-model-btn').textContent()), 'no key: model button asks for setup')
   await page.click('.ai-sug:has-text("요약")')
-  await page.waitForSelector('.modal.ai-modal')
-  ok(true, 'no key: sending opens the provider settings')
+  await page.waitForSelector('.modal.st .ai-prov')
+  ok(await page.evaluate(() => document.activeElement && document.activeElement.matches('.ai-prov[data-provider="openai"] .ai-key')), 'no key: sending opens settings › AI with focus in the key field')
   await page.fill('.ai-prov[data-provider="openai"] .ai-key', KEY)
-  await page.click('.modal .acts button.primary')
-  await page.waitForSelector('.modal.ai-modal', { state: 'detached' })
+  ok((await n('.ai-nokey')) === 0 && /OpenAI · gpt-5-mini/.test(await page.locator('.ai-model-btn').textContent()), 'live: the chat behind updates as the key is typed')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.modal.st', { state: 'detached' })
   ok((await n('.ai-nokey')) === 0 && /OpenAI · gpt-5-mini/.test(await page.locator('.ai-model-btn').textContent()), 'after setup: notice gone, default model shown', await page.locator('.ai-model-btn').textContent())
 
   // ---- 맥락 칩 ----

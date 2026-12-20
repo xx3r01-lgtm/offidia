@@ -28,14 +28,11 @@ a.db-rel:hover{background:var(--press)}
 .dbpop textarea:focus{border-color:var(--accent)}
 .dbpop .fx-msg{font-size:12px;color:var(--muted);padding:3px 2px;min-height:20px;word-break:break-word}
 .dbpop .fx-msg.err{color:var(--danger)}
-.dbpop .fx-chips{display:flex;flex-wrap:wrap;gap:4px}
-.dbpop .fx-chip{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:4px;padding:1px 6px;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:3px}
-.dbpop .fx-chip:hover,.dbpop .fx-fn:hover{background:var(--hover)}
-.dbpop .fx-help{margin-top:6px}
-.dbpop .fx-help summary{cursor:pointer;color:var(--muted);font-size:12px;padding:3px 2px;user-select:none}
-.dbpop .fx-fn{display:flex;gap:8px;align-items:baseline;width:100%;border:0;background:none;text-align:left;padding:2px 4px;border-radius:4px;cursor:pointer;font-size:12px;color:var(--fg)}
-.dbpop .fx-fn code{font-size:12px;white-space:nowrap}
-.dbpop .fx-fn .faint{margin-left:auto;text-align:right}
+/* 속성 메뉴의 수식: [수식 편집…] 아래 지금 식(세 줄까지) · 결과. 식은 수식 편집 창(db-formula-editor.css)에서 고친다 */
+.dbpop .fx-peek{margin:2px 0 0;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--side);cursor:pointer}
+.dbpop .fx-peek code{font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+.dbpop .fx-peek:hover{border-color:var(--muted)}
 .dbpop .hint{font-size:12px;line-height:1.5}
 .dbpop .row select.gsel{flex:none;width:86px;padding:4px}
 .dbpop .row select.rel{flex:none;width:92px;padding:4px 2px}

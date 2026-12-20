@@ -3,6 +3,7 @@
 /* 내용이 길어도(앱 등록 정보 · 오류 안내) 버튼은 보이게: 본문만 스크롤한다 */
 .modal.cl-modal>.cl-form{overflow:auto;min-height:0;flex:1 1 auto;margin:0 -6px;padding:0 6px}
 .modal.cl-modal>h2,.modal.cl-modal>.acts{flex:none}
+.modal.cl-modal>.cl-mirror{flex:none;margin-top:14px} /* 이 HTML 파일에도 함께 저장: 스크롤되는 폼 밖, 단추 줄 바로 위 */
 .cl-form{gap:12px}
 .cl-form .x-row select{min-width:180px}
 .cl-prov{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
@@ -37,6 +38,12 @@
 .cl-local>.icn{flex:none;width:16px;height:16px;margin-top:2px;color:var(--warn)}
 .cl-local b{display:block;font-size:13.5px;color:var(--fg)}
 .cl-local p{margin:3px 0 0;font-size:13px;line-height:1.55;color:var(--muted)}
+/* 그 아래 "이 HTML 파일에도 함께 저장" 체크(cloud-mirror.js의 cloudMirrorRow). 켜면 위의 경고가 감춰진다 */
+.cl-mirror{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.cl-mirror:hover{background:var(--hover)}
+.cl-mirror input{flex:none;margin:3px 0 0;accent-color:var(--accent)}
+.cl-mirror b{display:block;font-size:13.5px;color:var(--fg)}
+.modal .cl-mirror .x-note{display:block;margin:3px 0 0;line-height:1.55}
 .modal .cl-keyerr{margin:0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--danger) 9%,transparent);font-size:13px;line-height:1.55}
 .modal .cl-wait{margin:0;font-size:13px}
 .cl-codebox{display:flex;align-items:center;gap:10px;margin-top:8px}
@@ -52,7 +59,7 @@
 .cl-file.new .cl-newname{flex:1;min-width:0}
 .cl-fmeta{flex:none;font-size:12px;color:var(--faint)}
 /* 다시 잇기 띠(cloud-ui.js): 묻기 · 진행은 안내 색, 실패는 기본(주의) 색 */
-.banner[data-kind="cloud-ask"],.banner[data-kind="cloud-busy"]{background:rgba(35,131,226,.1);border-bottom-color:rgba(35,131,226,.3)}
+.banner[data-kind="cloud-ask"],.banner[data-kind="cloud-busy"],.banner[data-kind="sync-retry"]{background:rgba(35,131,226,.1);border-bottom-color:rgba(35,131,226,.3)}
 .banner .cl-bar-ic{display:inline-flex;color:var(--accent)}
 .banner .cl-bar-check{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
 .banner .cl-bar-check input{margin:0;accent-color:var(--accent)}
@@ -89,6 +96,15 @@
 .sc-diff ul{margin:4px 0 0;padding-left:18px;line-height:1.6}
 .sc-diff .sc-pages{color:var(--muted);overflow-wrap:anywhere}
 .sc-diff .x-note{margin:2px 0 0}
-.modal ul.sc-what{margin:0;padding-left:18px}
-.modal ul.sc-what li+li{margin-top:2px}
+/* 이 쪽을 남기는 단추: 카드 맨 아래(양쪽 카드 높이가 같아 단추 줄이 맞는다), 위에 누르면 무슨 일이 생기는지 */
+.sc-pick{margin-top:auto;padding-top:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.modal .sc-then{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+.sc-choose{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:999px;padding:7px 14px;font:inherit;font-weight:500;cursor:pointer}
+.sc-choose:hover{background:var(--hover)}
+.sc-choose.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.sc-choose.primary:hover{background:color-mix(in srgb,var(--accent) 88%,#000)}
+.sc-choose.danger{color:var(--danger)}
 @media (max-width:560px){.sc-sides{grid-template-columns:1fr}}
+
+.cl-form .x-row .cl-provider{max-width:100%;min-width:0}
+@media(max-width:520px){.modal.cl-modal{max-width:calc(100% - 24px);padding:18px}.cl-form>.x-row{flex-wrap:wrap;gap:6px}.cl-form .cl-provider{width:100%}}

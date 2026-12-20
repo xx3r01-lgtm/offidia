@@ -1,0 +1,139 @@
+// 설정 창(이슈 #11, 노션의 설정처럼): 문서 메뉴의 "설정" · 사이드바 아래 톱니 · Ctrl+, 로 연다.
+// 왼쪽 분류(환경설정 · AI · MCP · 단축키 / 일반 / 정보 · 업데이트)와 설정 찾기, 오른쪽 줄의 조작(테마 · Mermaid · 휴지통 기한 · 문서 이름 · 자동 업데이트 확인),
+// AI 프로바이더 칸(창에 바로 있고 고치면 곧바로 저장), 위에 띄우는 메뉴 · 팝오버와 Esc 의 차례, 보기 모드의 문서 설정, 좁은 창
+const H = require('./lib/harness'), { ok, eq } = H
+;(async () => {
+  const { page, errs } = await H.open({ kind: 'empty+hook' })
+  const ev = (f, a) => page.evaluate(f, a)
+  const app = (src) => page.evaluate((s) => window.__ev(s), src)
+  const w = (ms = 120) => page.waitForTimeout(ms)
+  const isOpen = () => ev(() => !!document.querySelector('.modal.st'))
+  const navItems = () => ev(() => [...document.querySelectorAll('.st-nav > *')].map((e) => (e.classList.contains('st-group') ? '#' : '') + e.textContent.trim()))
+  const rows = () => ev(() => [...document.querySelectorAll('.st-main .st-row')].map((r) => r.dataset.key))
+  const title = () => ev(() => document.querySelector('.st-main .st-title').textContent)
+
+  // ---- 문서 메뉴: 설정 항목은 "설정" 하나로 ----
+  await page.click('.ws-title'); await page.waitForSelector('.menu.doc-menu')
+  const items = await ev(() => [...document.querySelectorAll('.menu.doc-menu .item .lb')].map((e) => e.firstChild.textContent.trim()))
+  eq('문서 메뉴: 맨 위가 설정', items[0], '설정 · Settings')
+  ok(!items.some((t) => /^(테마|단축키|언어|날짜 형식|AI 프로바이더|업데이트 확인|개인정보처리방침|Mermaid)/.test(t)), '문서 메뉴: 테마 · 언어 · AI · 업데이트 … 항목이 없다', items)
+  await page.click('.menu.doc-menu .item:has-text("설정")'); await page.waitForSelector('.modal.st')
+  ok(await ev(() => !document.querySelector('.menu')), '설정 창을 열면 메뉴는 닫힌다')
+  eq('분류 목록', await navItems(), ['#이 브라우저', '환경설정', 'AI', 'MCP', '단축키', '#이 문서', '일반', '플러그인', '#offidia', '정보 · 업데이트'])
+  eq('처음은 환경설정', await title(), '환경설정')
+  ok(await ev(() => document.activeElement === document.querySelector('.st-search')), '찾기 칸에 초점')
+  eq('환경설정 줄(한국어는 날짜 형식이 하나뿐이라 없다)', await rows(), ['theme', 'lang', 'week', 'mermaid'])
+
+  // ---- 테마: 고르기 칸 → 앱 메뉴 → 다크 ----
+  await page.click('.st-row[data-key="theme"] select'); await page.waitForSelector('.menu.menu-sel')
+  ok(await ev(() => { const m = document.querySelector('.menu.menu-sel'), r = m.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.menu') === m }), '고르기 메뉴가 설정 창 위에 보인다')
+  await page.keyboard.press('Escape'); await w()
+  ok(await isOpen() && !(await ev(() => document.querySelector('.menu'))), 'Esc: 펼친 고르기 메뉴만 닫고 창은 둔다')
+  await page.selectOption('.st-row[data-key="theme"] select', 'dark'); await w(200)
+  eq('테마: 다크로', await ev(() => [document.documentElement.dataset.theme, localStorage.getItem('offidia:theme')]), ['dark', '"dark"'])
+  await page.selectOption('.st-row[data-key="theme"] select', 'system'); await w(200)
+  eq('테마: 시스템 설정으로(저장 값을 지운다)', await ev(() => localStorage.getItem('offidia:theme')), null)
+
+  // ---- Mermaid 스위치 ----
+  const sw = '.st-row[data-key="mermaid"] .st-sw'
+  eq('Mermaid: 처음은 꺼짐', await ev((s) => document.querySelector(s).getAttribute('aria-checked'), sw), 'false')
+  await page.click(sw)
+  eq('Mermaid: 켜면 저장', await ev((s) => [document.querySelector(s).getAttribute('aria-checked'), localStorage.getItem('offidia:mermaid-cdn')], sw), ['true', 'true'])
+  await page.click(sw)
+  eq('Mermaid: 끄면 지운다', await ev(() => localStorage.getItem('offidia:mermaid-cdn')), null)
+
+  // ---- 설정 찾기: 분류 · 구획 이름도 본다 ----
+  await page.fill('.st-search', '시간'); await w()
+  eq('찾기 "시간": 언어와 시간 구획의 줄 + 설명에 든 줄', [await title(), await rows()], ['찾은 설정', ['lang', 'week', 'auto']])
+  await page.fill('.st-search', '언어와 시간'); await w()
+  eq('찾기: 낱말을 모두 담은 줄만', await rows(), ['lang', 'week'])
+  await page.fill('.st-search', '업데이트'); await w()
+  eq('찾기 "업데이트": 정보 · 업데이트의 줄', await rows(), ['version', 'auto', 'releases', 'source', 'privacy'])
+  await page.fill('.st-search', '굵게'); await w()
+  ok((await rows()).length === 1 && /굵게/.test(await ev(() => document.querySelector('.st-main mark').parentElement.textContent)), '찾기 "굵게": 단축키 줄 · 찾은 글자 표시', await rows())
+  await page.fill('.st-search', 'zzz없는설정'); await w()
+  ok(await ev(() => !!document.querySelector('.st-empty')), '찾기: 맞는 것이 없으면 알린다')
+  ok(await ev(() => !document.querySelector('.st-item[aria-current]')), '찾는 동안에는 고른 분류 표시가 없다')
+  await page.click('.st-item[data-page="keys"]')
+  eq('분류를 누르면 찾기를 비우고 그 분류로', await ev(() => [document.querySelector('.st-search').value, document.querySelector('.st-item[aria-current]').dataset.page]), ['', 'keys'])
+  ok(await ev(() => [...document.querySelectorAll('.st-row')].some((r) => r.textContent.includes('설정') && r.querySelector('kbd')?.textContent === 'Ctrl+,')), '단축키: 설정 Ctrl+,')
+
+  // ---- AI: 프로바이더 고르기와 키 · 모델 칸이 창에 바로 있고, 고치면 곧바로 저장한다 ----
+  await page.click('.st-item[data-page="ai"]')
+  const aiDesc = () => ev(() => document.querySelector('.st-row[data-key="ai"] .st-desc').textContent)
+  ok(/키를 넣지 않음/.test(await aiDesc()), 'AI: 지금 상태')
+  eq('AI: 고르기 칸과 프로바이더마다의 칸 · 대화상자 없음', await ev(() => [!!document.querySelector('.st-row[data-key="ai"] select'), document.querySelectorAll('.st-main .ai-key').length, document.querySelectorAll('.modal').length]), [true, 4, 1])
+  await page.fill('.st-row[data-key="ai-openai-key"] .ai-key', 'sk-test-0000000000000000000000000000')
+  ok(/OpenAI 사용 중/.test(await aiDesc()), 'AI: 키를 넣으면 곧바로 줄 설명이 바뀐다')
+  eq('AI: 곧바로 이 브라우저에 저장', await ev(() => JSON.parse(localStorage.getItem('offidia:ai-providers'))), { openai: { key: 'sk-test-0000000000000000000000000000' }, active: 'openai' })
+  await page.fill('.st-search', 'anthropic'); await w()
+  ok((await rows()).includes('ai-anthropic-key') && await ev(() => [...document.querySelectorAll('.st-main .st-sec h3')].some((e) => e.textContent === 'AI › Anthropic')), '찾기: AI 칸도 찾고 머리에 분류 › 프로바이더', await rows())
+  await page.fill('.st-search', ''); await w()
+  ok(await ev(() => document.activeElement === document.querySelector('.st-search')), 'AI: 찾기 칸에 초점이 남는다')
+  await page.click('.st-row[data-key="ai-openai-key"] .ai-key')
+  await page.keyboard.press('Escape'); await w()
+  ok(!(await isOpen()), 'Esc: 키 칸에서도 설정 창을 닫는다')
+  await ev(() => localStorage.removeItem('offidia:ai-providers'))
+
+  // ---- 여는 다른 길: 톱니 단추 · Ctrl+, ----
+  await page.click('.ws-actions .ws-settings'); await page.waitForSelector('.modal.st')
+  eq('다시 열면 마지막으로 본 분류', await title(), 'AI')
+  await page.mouse.click(5, 5); await w()
+  ok(!(await isOpen()), '바깥을 누르면 닫힌다')
+  await page.click('.page-title'); await page.keyboard.press('Control+Comma'); await page.waitForSelector('.modal.st')
+  ok(await isOpen(), 'Ctrl+, 로 연다')
+
+  // ---- 문서(보기 모드): 안내와 막힌 조작 ----
+  await page.click('.st-item[data-page="doc"]')
+  eq('보기 모드: 안내 줄 + 막힌 조작', await ev(() => [document.querySelector('.st-row[data-key="view"]') != null, document.querySelector('.st-row[data-key="name"] input').disabled,
+    document.querySelector('.st-row[data-key="icon"] button').disabled, document.querySelector('.st-row[data-key="trash"] select').disabled]), [true, true, true, true])
+  await page.keyboard.press('Escape'); await w()
+  await ev(() => window.offidia.setMode('edit')); await page.waitForSelector('body.editing')
+
+  // ---- 문서(편집 모드): 이름 · 휴지통 기한 · 아이콘 ----
+  await page.keyboard.press('Control+Comma'); await page.waitForSelector('.modal.st')
+  eq('문서 분류로 다시 열린다', await title(), '일반')
+  ok(await ev(() => !document.querySelector('.st-row[data-key="view"]') && !document.querySelector('.st-row[data-key="name"] input').disabled), '편집 모드: 안내가 없고 바꿀 수 있다')
+  const [before, iconBefore] = await ev(() => [window.offidia.doc().title, window.offidia.doc().icon])
+  await page.fill('.st-row[data-key="name"] input', '새 이름'); await w()
+  eq('이름: 문서 · 사이드바 · 탭 제목이 함께 바뀐다', await ev(() => [window.offidia.doc().title, document.querySelector('.ws-name').textContent, document.title.endsWith('새 이름')]), ['새 이름', '새 이름', true])
+  await page.selectOption('.st-row[data-key="trash"] select', '7'); await w()
+  eq('휴지통 기한: 문서에 저장', await ev(() => window.offidia.doc().trashDays), 7)
+  await page.click('.st-row[data-key="icon"] button'); await w(250)
+  const pick = await ev(() => { const p = document.querySelector('.menu.epick'); if (!p) return null; const r = p.getBoundingClientRect(); return { z: getComputedStyle(p).zIndex, top: document.elementFromPoint(r.left + r.width / 2, r.top + 20)?.closest('.menu') === p } })
+  ok(pick && pick.top, '아이콘: 고르기 창이 설정 창 위에 보인다', pick)
+  await page.fill('.menu.epick .ep-search input', 'rocket'); await page.keyboard.press('Enter'); await w(150)
+  const picked = await ev(() => window.offidia.doc().icon)
+  ok(picked && picked !== iconBefore && !(await ev(() => document.querySelector('.menu.epick'))), '아이콘: 고르면 문서에 들어간다', picked)
+  ok(await ev(() => !!document.querySelector('.st-row[data-key="icon"] button .emo, .st-row[data-key="icon"] button img, .st-row[data-key="icon"] button svg')), '아이콘: 줄을 다시 그린다')
+  await page.click('.st-row[data-key="icon"] button'); await page.waitForSelector('.menu.epick')
+  await page.keyboard.press('Escape'); await w()
+  ok(await isOpen() && !(await ev(() => document.querySelector('.menu.epick'))), 'Esc: 아이콘 고르기 창만 닫는다')
+  await page.keyboard.press('Escape'); await w()
+  await page.click('.page-title'); await page.keyboard.press('Control+z'); await w(150)
+  eq('실행 취소: 아이콘부터', await ev(() => window.offidia.doc().icon), iconBefore)
+  await page.keyboard.press('Control+z'); await w(150)
+  eq('이름 바꾸기도 실행 취소된다', await ev(() => window.offidia.doc().title), before)
+
+  // ---- 정보 · 업데이트: 자동 확인 스위치 ----
+  await page.keyboard.press('Control+Comma'); await page.waitForSelector('.modal.st')
+  await page.click('.st-item[data-page="about"]')
+  ok(await ev(() => document.querySelector('.st-row[data-key="version"] .st-name').textContent.includes(window.offidia.version)), '정보: 지금 버전')
+  const auto = '.st-row[data-key="auto"] .st-sw'
+  eq('자동 확인: 자동화 브라우저에서는 꺼짐', await ev((s) => document.querySelector(s).getAttribute('aria-checked'), auto), 'false')
+  await page.click(auto)
+  eq('자동 확인: 켜면 저장', await ev(() => localStorage.getItem('offidia:update-auto')), 'true')
+  await page.click(auto)
+  eq('자동 확인: 끄면 false', await ev(() => localStorage.getItem('offidia:update-auto')), 'false')
+  eq('정보: 바깥 주소는 새 탭으로', await ev(() => [...document.querySelectorAll('.st-main a')].map((a) => [a.target, a.rel])), [['_blank', 'noopener'], ['_blank', 'noopener'], ['_blank', 'noopener']])
+  await page.keyboard.press('Escape'); await w()
+
+  // ---- 좁은 창: 분류는 위의 가로 줄 ----
+  await page.setViewportSize({ width: 600, height: 800 }); await w()
+  await app('void openSettings()'); await page.waitForSelector('.modal.st')
+  eq('좁은 창: 위아래로 · 분류는 가로', await ev(() => [getComputedStyle(document.querySelector('.modal.st')).flexDirection, getComputedStyle(document.querySelector('.st-nav')).flexDirection]), ['column', 'row'])
+  ok(await ev(() => { const m = document.querySelector('.modal.st').getBoundingClientRect(); return m.width <= innerWidth && m.height <= innerHeight }), '좁은 창: 화면 안에')
+
+  ok(!errs.length, 'no console errors', errs.slice(0, 10))
+  await H.closeAll(); process.exit(H.fails() ? 1 : 0)
+})()

@@ -33,11 +33,7 @@ function clonePageTree(pages, rootId, rootAs = null) {
     if (c.type === 'page') c.page = ref(c.page)
     if (c.type === 'database') { c.db = ref(c.db); if (Array.isArray(c.views)) for (const v of c.views) { if (isObj(v) && v.db) v.db = ref(v.db); if (isObj(v) && Array.isArray(v.subOpen)) v.subOpen = v.subOpen.map(ref) } } // 링크된 보기의 하위 항목 펼침 상태
     if (c.type === 'synced') { if (!smap.has(c.sync)) smap.set(c.sync, 's-' + uid('b')); c.sync = smap.get(c.sync) }
-    if (c.type === 'button' && Array.isArray(c.actions)) for (const x of c.actions) {
-      if (!isObj(x)) continue
-      for (const k of ['page', 'parent', 'db']) if (k in x) x[k] = ref(x[k])
-      if (Array.isArray(x.blocks)) for (const u of x.blocks) if (isObj(u)) mapBlockHtml(u, fix)
-    }
+    if (c.type === 'button' && Array.isArray(c.actions)) c.actions = btnRemapSteps(c.actions, ref, (u) => mapBlockHtml(u, fix)) // 단계가 가리키는 페이지 · DB · 관계형 값 · 템플릿 블록
     return mapBlockHtml(c, fix) // 글 · 캡션 · 표의 칸(이미 깊은 사본이라 제자리에서 고친다)
   }
   const now = nowIso()
@@ -52,8 +48,10 @@ function clonePageTree(pages, rootId, rootAs = null) {
     // 관계형: 함께 복제된 DB끼리는 사본끼리 잇고, 묶음 밖의 DB와는 한쪽 방향으로 남긴다(밖의 짝 속성은 사본을 모른다)
     if (isObj(c.db) && Array.isArray(c.db.props)) for (const x of c.db.props) if (x.type === 'relation') { if (pmap.has(x.db)) x.db = pmap.get(x.db); else delete x.pair }
     if (isObj(c.db)) c.db.props = btnRemapProps(c.db.props, ref) // 버튼 단계: 함께 찍어 낸 DB · 페이지는 사본으로
+    if (isObj(c.db) && isObj(c.db.layout)) c.db.layout = rowLayoutRemapped(c.db.layout, ref) // 레이아웃 탭: 함께 찍어 낸 DB는 사본으로
     if (isObj(c.props)) for (const [k, v] of Object.entries(c.props)) c.props[k] = Array.isArray(v) ? v.map(ref) : ref(v)
     c.blocks = (c.blocks || []).map(block)
+    mapTitleHtml(c, fix) // 제목 안 멘션도 사본끼리(page-title.js)
     cmStripPage(c)
     return c
   })
@@ -196,7 +194,7 @@ function fillFromTemplate(tpl, pageId, blockId = null) {
       if (anchor && isRich(anchor.type) && !htmlToText(anchor.html)) p.blocks.splice(i, 1, ...list); else p.blocks.splice(i + 1, 0, ...list)
     } else {
       p.blocks = list
-      if (!p.title) p.title = root.title
+      if (!p.title) { p.title = root.title; if (!asDb && richTitle(root)) p.titleHtml = richTitle(root) } // 서식 제목째(page-title.js)
       if (!p.icon) p.icon = root.icon
       if (!asDb) for (const k of ['cover', 'coverPos', 'font', 'smallText', 'fullWidth']) if (root[k] != null && p[k] == null) p[k] = root[k]
       if (!asDb && pageTags(root).length) setPageTags(p, [...pageTags(p), ...pageTags(root)]) // 템플릿의 태그는 더한다

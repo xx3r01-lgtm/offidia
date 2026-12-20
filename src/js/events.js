@@ -16,6 +16,7 @@ function bindEvents() {
   ui.page.addEventListener('keydown', onKeydown)
   ui.page.addEventListener('paste', onPaste)
   ui.page.addEventListener('click', onPageClick)
+  bindLinkPop()
   ui.page.addEventListener('dragstart', (e) => { if (S.mode === 'edit' && e.target.nodeType === 1 && e.target.closest('img')) e.preventDefault() }) // 블록은 손잡이로 옮긴다
   ui.page.addEventListener('beforeinput', (e) => {
     if (e.target.tagName === 'INPUT') return
@@ -60,6 +61,7 @@ function bindEvents() {
       return
     }
     if (e.defaultPrevented) return
+    if (plgHotkey(e)) return // 남은 조합 키 중 플러그인 명령의 단축키(plugins-ui.js)
     if (menuKeydown(e)) return
     if (e.key === 'Escape' && pop) { e.preventDefault(); closePop(); return }
     if (sink && e.target === sink && (blockSelKeydown(e) || tselKeydown(e))) return
@@ -67,6 +69,7 @@ function bindEvents() {
     if (e.key === 'Escape') hideFmt()
   })
   window.addEventListener('beforeunload', (e) => {
+    if (MIRROR.handle && mirrorPending()) mirrorFlush() // 이 HTML 파일에도 함께 저장 중: 남은 변경을 마저 쓴다(cloud-mirror.js)
     if (!dirty() || S.reloading) return // S.reloading: 언어 바꾸기가 변경을 남긴 뒤 다시 여는 중
     if (F.handle) flush()
     e.preventDefault()

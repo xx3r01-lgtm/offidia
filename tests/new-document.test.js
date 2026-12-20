@@ -4,7 +4,7 @@ const H = require('./lib/harness'), { ok, eq } = H
   const { browser, page, errs } = await H.open({ kind: 'full' })
   const st = () => page.evaluate(() => window.offidia.status())
   const doc = () => page.evaluate(() => window.offidia.doc())
-  const modalTitle = () => page.evaluate(() => { const m = document.querySelector('.modal h2'); return m ? m.textContent : null })
+  const modalTitle = () => page.evaluate(() => { const m = [...document.querySelectorAll('.modal > h2')].pop(); return m ? m.textContent : null }) // 맨 위의 대화상자
   const modalText = () => page.evaluate(() => { const m = document.querySelector('.modal'); return m ? m.textContent : '' })
   const openDocMenu = async () => { await page.click('.ws-title'); await page.waitForSelector('.menu.doc-menu') }
   const startNew = async () => {
@@ -86,11 +86,14 @@ const H = require('./lib/harness'), { ok, eq } = H
     ok(await page.evaluate((id) => { const v = JSON.parse(localStorage.getItem('offidia:draft:' + id) || 'null'); return !!v && v.body.includes('셋째') }, d3.docId), 'unsaved changes are kept as a draft of that document')
     // 언어를 바꾸면 창을 다시 연다: 저장하지 않은 새 문서면 먼저 묻는다
     await page.keyboard.type('넷째'); await page.waitForTimeout(300)
-    await openDocMenu(); await page.click('.menu.doc-menu .item:has-text("언어")'); await page.waitForTimeout(80)
-    await page.click('.menu .item:has-text("English")'); await page.waitForSelector('.modal')
+    await openDocMenu(); await page.click('.menu.doc-menu .item:has-text("설정")'); await page.waitForSelector('.modal.st') // 설정 창 › 환경설정 › 언어
+    await page.click('.st-item[data-page="prefs"]')
+    await page.selectOption('.st-row[data-key="lang"] select', 'en'); await page.waitForSelector('.modal .acts')
     eq('changing language asks first', await modalTitle(), '저장하지 않은 새 문서')
     await page.click('.modal .acts button:has-text("취소")'); await page.waitForTimeout(200)
     ok((await doc()).pages[0].title.includes('넷째'), 'cancel keeps the new document on screen')
+    eq('cancel: the language select goes back', await page.inputValue('.st-row[data-key="lang"] select'), '')
+    await page.keyboard.press('Escape'); await page.waitForSelector('.modal.st', { state: 'detached' })
     // 보기 모드에서 시작해도 연결을 묻지 않고 바로 편집한다
     await page.evaluate(() => window.offidia.setMode('view')); await page.waitForTimeout(80)
     await startNew()

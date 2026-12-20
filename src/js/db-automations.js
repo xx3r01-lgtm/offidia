@@ -156,7 +156,7 @@ function autoDefaultAction(p) {
 }
 /** 자동화 하나 편집: 이름, 언제(추가 · 속성 변경[+값]), 그러면(속성 = 값 …) */
 function openAutoEdit(dbId, autoId, anchor) {
-  const up = (fn) => popCommit(() => { const a = autoById(dbId, autoId); if (a) fn(a, dbPageOf(dbId)) })
+  const up = (fn, e) => popCommitDt(e, () => { const a = autoById(dbId, autoId); if (a) fn(a, dbPageOf(dbId)) }) // e: 날짜 칸에 친 change(ui-datetime.js)
   openPop(anchor, () => {
     const dbp = dbPageOf(dbId), a = autoById(dbId, autoId)
     if (!dbp || !a) return null
@@ -186,7 +186,7 @@ function openAutoEdit(dbId, autoId, anchor) {
     const actProps = dbp.db.props.filter((p) => autoTypeOk(p.type))
     a.actions.forEach((x, i) => {
       const p = propById(dbp, x.prop)
-      const setAct = (fn) => up((y) => { const act = y.actions[i]; if (act) fn(act, y) })
+      const setAct = (fn, e) => up((y) => { const act = y.actions[i]; if (act) fn(act, y) }, e)
       box.append(h('div', { class: 'row auto-act' },
         popSel(actProps.map((q) => [q.id, q.name, DB_TYPES[q.type].icon]), x.prop, (v) => up((y) => { y.actions[i] = autoDefaultAction(propById(dbPageOf(dbId), v)) })),
         h('span', { class: 'auto-eq' }, '='),
@@ -218,7 +218,7 @@ function autoValueInput(p, x, setAct) {
     }))
     if (mode !== 'fixed') return sel
     const di = h('input', { type: 'date', value: str(x.value).slice(0, 10) })
-    di.addEventListener('change', () => { if (di.value) setAct((act) => { act.value = di.value }) })
+    di.addEventListener('change', (e) => { if (DATE_RE.test(di.value)) setAct((act) => { act.value = di.value }, e) }) // 연도 칸은 여섯 자리까지 받는다
     return h('span', { class: 'auto-date' }, sel, di)
   }
   const input = h('input', { type: 'text', value: x.clear ? '' : String(x.value ?? ''), placeholder: tt('(비우기)'), inputmode: p.type === 'number' ? 'decimal' : null })

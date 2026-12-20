@@ -27,9 +27,9 @@ function calendarView(dbp, view, rows, edit) {
   }
   const spanKey = (r) => { const v = propVal(r, dp), a = datePart(v); return a === dateEndPart(v) ? '9' : '0' + a } // 기간 일정을 위에, 먼저 시작한 것부터(띠가 날마다 같은 줄에 오게)
   for (const list of byDay.values()) list.sort((x, y) => spanKey(x).localeCompare(spanKey(y)))
-  const first = new Date(Y, M, 1), start = new Date(Y, M, 1 - first.getDay())
-  const weeks = Math.ceil((first.getDay() + new Date(Y, M + 1, 0).getDate()) / 7)
-  const grid = h('div', { class: 'db-cal' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('div', { class: 'dow' }, fmtDow(i))))
+  const lead = weekPos(new Date(Y, M, 1).getDay()), start = new Date(Y, M, 1 - lead) // 주 시작 요일은 이 브라우저 설정(일요일 · 월요일)
+  const weeks = Math.ceil((lead + new Date(Y, M + 1, 0).getDate()) / 7)
+  const grid = h('div', { class: 'db-cal' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('div', { class: 'dow' }, fmtDow(weekDow(i)))))
   const today = ymd(now)
   for (let i = 0; i < weeks * 7; i++) {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), k = ymd(d)
@@ -41,7 +41,7 @@ function calendarView(dbp, view, rows, edit) {
       // 기간 일정은 이어진 띠로: 첫날·주의 첫 칸에만 제목을 쓰고, 사이 칸은 좌우를 붙인다
       const head = !span || k === d0 || i % 7 === 0
       const ev = h('div', { class: 'ev' + (span ? ' span' + (k === d0 ? ' s0' : '') + (k === d1 ? ' s1' : '') : ''), dataset: { row: r.id }, title: (r.title || tt('제목 없음')) + (span ? `\n${fmtDateRange(dv)}` : '') },
-        head ? [...(r.icon ? [iconNode(r.icon), ' '] : []), r.title || h('span', { class: 'faint' }, tt('제목 없음'))] : ' ') // h()는 한 단계만 펼친다
+        head ? [...(r.icon ? [iconNode(r.icon), ' '] : []), titleView(r, { links: false }) || h('span', { class: 'faint' }, tt('제목 없음'))] : ' ') // h()는 한 단계만 펼친다
       if (edit) ev.addEventListener('pointerdown', (e) => onEventDown(e, dbp.id, view.id, r.id, ev))
       else ev.addEventListener('click', () => openRow(r.id, ev))
       cell.append(ev)

@@ -45,7 +45,7 @@ function renderPageBody() {
   ui.page.textContent = ''
   ui.page.classList.toggle('db-page', !!p.db)
   const owner = isRowPage(p) ? dbPageOf(p.parent) : null
-  ui.page.classList.toggle('with-panel', !!owner && rowPanelOn(owner)) // 행 페이지: 속성 그룹을 오른쪽 세부 정보 패널로
+  ui.page.classList.toggle('with-panel', !!owner && rowPanelOn(owner)) // 행 페이지: 레이아웃의 오른쪽 세부 정보 패널
   if (owner && rowPanelOn(owner)) rowPanelFit(ui.page)
   if (pageHeadExtras(p)) return
   if (CM.compose && CM.compose !== p.id) CM.compose = null
@@ -57,18 +57,19 @@ function renderPageBody() {
   if (tools) head.append(tools)
   ui.page.append(head)
   applyPageLook(p, edit)
-  const title = h('h1', { class: 'page-title', dataset: { mo: 'title' }, 'data-edit': 'title', 'data-ph': tt('제목 없음'), spellcheck: 'false' })
-  title.textContent = p.title
-  if (edit) title.contentEditable = 'plaintext-only'
+  // 제목: 서식 · 멘션 · 링크를 담는다(page-title.js). 데이터베이스 페이지의 제목은 글자만
+  const title = h('h1', { class: 'page-title txt', dataset: { mo: 'title' }, 'data-edit': 'title', 'data-ph': tt('제목 없음'), spellcheck: 'false' })
+  fillTitle(title, p, edit)
+  if (edit) title.contentEditable = p.db ? 'plaintext-only' : 'true'
   head.append(title)
   const tags = renderPageTags(p, edit) // 제목 아래 태그 줄(page-tags.js)
   if (tags) head.append(tags)
-  if (owner) rowPageHead(head, p, owner, edit) // 제목 아래 고정 속성
+  if (owner) rowPageHead(head, p, owner, edit) // 세부 정보 보기/숨기기 · 제목 아래 고정 속성
   if (p.updated && !p.db) { const ed = pageEditor(p); head.append(h('div', { class: 'page-meta', dataset: { mo: 'meta' } }, tt('마지막 수정 {time}', { time: new Date(p.updated).toLocaleString(UI_DATE_LOCALE) }), ed ? [' · ', personChip(ed, 'sm')] : null)) }
   const backlinks = renderBacklinks(p)
   if (backlinks) head.append(backlinks)
   const discussion = cmRenderPageDiscussion(p, edit)
-  if (discussion) { ui.page.append(discussion); cmAfterAppend(discussion) }
+  if (discussion && !owner) { ui.page.append(discussion); cmAfterAppend(discussion) } // 행 페이지는 레이아웃이 정한 자리(속성 아래)에
   ui.blocks = h('div', { class: 'blocks' })
   if (p.db) { // 전체 페이지 데이터베이스: 블록 대신 보기
     ui.page.append(renderDb(p, { full: true }))
@@ -78,11 +79,9 @@ function renderPageBody() {
     return
   }
   if (owner && p.tpl) ui.page.append(templateBanner(p, owner))
-  const rowProps = owner && renderRowProps(p, owner, edit) // 세부 정보 패널을 숨겼으면 없다
-  if (rowProps) ui.page.append(rowProps)
+  if (owner) { rowPageBody(p, owner, edit, discussion); return } // 행 페이지: 데이터베이스 레이아웃(db-row-layout.js)
   ui.page.append(ui.blocks)
   renderBlocks()
-  if (owner) appendTemplateHint(p, owner, edit)
   renderTplHint(p, edit)
 }
 /** 제목 위 단추 줄: 아이콘 추가 · 커버 추가 · 태그 추가 · 댓글 추가 · 백링크. 머리에 마우스를 올렸을 때만 보인다(CSS).
@@ -94,6 +93,7 @@ function pageTools(p, edit, pickIcon) {
     edit && !p.cover && btn('cover', 'image', tt('커버 추가'), () => commit(() => { p.cover = randomCover() })),
     edit && !pageTags(p).length && btn('tags', 'tag', tt('태그 추가'), () => openTagRow(p)),
     edit && cmPageComposeOn(p) && btn('comment', 'message-square', tt('댓글 추가'), () => cmOpenPageCompose(p.id)),
+    edit && isRowPage(p) && !p.tpl && !dbLocked(p.parent) && btn('layout', 'layout-template', tt('레이아웃 사용자 지정'), () => openRowLayout(p.parent)),
     blToolButton(p),
   ].filter(Boolean)
   if (!kids.length && S.mode !== 'edit') return null
@@ -134,11 +134,30 @@ function renderRange(box, blocks, i, end, base, edit) {
       i = stop
       continue
     }
+    if (b.type === 'callout') { // 콜아웃: 자식은 상자 안, 글 아래에
+      const stop = Math.min(end, subtreeEnd(blocks, i))
+      calloutKids(b, el, blocks, i + 1, stop, edit)
+      i = stop
+      continue
+    }
     if (isToggle(b) && !b.open) hideBelow = ind
     if (tplHidden(b, edit)) hideBelow = ind
     if (b.type === 'synced') syncAt = ind
     i++
   }
+}
+/** 콜아웃의 글이 있는가. 노션의 콜아웃에는 제 글이 없고 내용이 모두 안쪽 블록이다. offidia는 콜아웃의 글을 상자 안 첫 줄로 보이고,
+ *  글이 비었는데 안쪽 블록이 있으면 그 줄을 그리지 않는다(노션에서 가져온 "첫 줄이 제목인 콜아웃"이 노션처럼 보이게). */
+const calloutTitled = (b) => !!htmlToText(b.html || '').replace(/[\s\u200b]/g, '')
+/** 콜아웃의 자식 blocks[i, end)를 상자 안(.c-main) 글 아래에 그린다. 자식은 콜아웃 왼쪽 끝을 기준으로 들인다. */
+function calloutKids(b, el, blocks, i, end, edit) {
+  const main = el.querySelector(':scope > .body > .c-main')
+  if (!main || end <= i) return
+  const box = h('div', { class: 'c-kids' })
+  main.append(box)
+  renderRange(box, blocks, i, end, indentOf(b) + 1, edit)
+  el.classList.add('has-kids')
+  if (!calloutTitled(b)) { const t = main.querySelector(':scope > .txt'); if (t) t.remove(); el.classList.add('c-notitle') }
 }
 /** 상자 안의 들여쓰기: 다단의 열 안에 있으면 그 열을 기준으로 센다(편집 규칙도 이 값을 쓴다). */
 function visIndentOf(b, blocks = curPage().blocks) {
@@ -154,7 +173,7 @@ function boxIndentOf(b, blocks, draw) {
   for (let j = blocks.indexOf(b) - 1; j >= 0 && ind > 0; j--) {
     const x = blocks[j], ix = indentOf(x)
     if (ix >= ind) continue
-    if (x.type === 'column') return all - ix - 1 - shift
+    if (x.type === 'column' || x.type === 'callout') return all - ix - 1 - shift // 상자(다단의 열 · 콜아웃) 안에서는 상자의 왼쪽 끝부터 센다
     if (draw && x.type === 'synced') shift++
     ind = ix
   }
@@ -206,10 +225,10 @@ function renderBlock(b, num, edit, vis) {
       el.append(h('div', { class: 'marker', title: tt('펼치기/접기'), onclick: () => toggleOpen(b.id) }, svgIcon('play', 'tri')), text(b.html, b.id, PH.toggle))
       if (b.open) el.classList.add('open')
       break
-    case 'callout':
+    case 'callout': // 자식(더 깊이 들여쓴 블록)은 renderRange가 .c-main 안 글 아래에 그린다(calloutKids)
       el.append(h('div', { class: 'body' },
         h('div', { class: 'c-icon', onclick: edit ? (e) => openEmojiPicker(e.currentTarget, (em) => commit(() => { b.icon = em })) : null }, iconNode(b.icon || '💡')),
-        text(b.html, b.id, PH.callout)))
+        h('div', { class: 'c-main' }, text(b.html, b.id, PH.callout))))
       break
     case 'code': {
       const t = h('div', { class: 'txt', 'data-edit': b.id, spellcheck: 'false' })

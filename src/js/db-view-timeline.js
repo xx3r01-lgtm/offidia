@@ -39,7 +39,7 @@ function tlSetSpan(row, dp, ep, s, e) {
 }
 function tlFloor(n, unit) {
   const d = dayDate(n), y = d.getUTCFullYear(), m = d.getUTCMonth()
-  if (unit === 'week') return n - d.getUTCDay()
+  if (unit === 'week') return n - weekPos(d.getUTCDay()) // 주 눈금은 이 브라우저의 주 시작 요일부터
   if (unit === 'month') return Math.round(Date.UTC(y, m, 1) / 864e5)
   if (unit === 'quarter') return Math.round(Date.UTC(y, m - (m % 3), 1) / 864e5)
   if (unit === 'year') return Math.round(Date.UTC(y, 0, 1) / 864e5)
@@ -116,8 +116,9 @@ function timelineView(dbp, view, rows, edit) {
     if (unit === 'day' && (d.getUTCDay() === 0 || d.getUTCDay() === 6)) grid.append(h('i', { class: 'wk', style: `left:${X(n)}px;width:${ppd}px` }))
   }
   grid.append(h('i', { class: 'now', title: tt('오늘'), style: `left:${X(today + 0.5)}px` }))
-  const sideHead = c.table ? h('div', { class: 'tl-side tl-sh', style: `width:${sideW}px` }, h('div', { class: 'tl-c', style: `width:${TL_TITLE_W}px` }, propById(dbp, 'title').name),
-    cols.map((p) => h('div', { class: 'tl-c', style: `width:${TL_COL_W}px`, title: p.name }, h('span', { class: 'pi' }, typeIcon(p.type)), ' ', p.name))) : null
+  const headCell = (cell, p) => { const di = propDescMark(cell, p, 'top', false); if (di) cell.append(di); return cell } // 속성 설명 ⓘ(이슈 #29) — 이 머리는 눌러도 메뉴가 없어 ⓘ를 누르면 설명
+  const sideHead = c.table ? h('div', { class: 'tl-side tl-sh', style: `width:${sideW}px` }, headCell(h('div', { class: 'tl-c', style: `width:${TL_TITLE_W}px` }, propById(dbp, 'title').name), propById(dbp, 'title')),
+    cols.map((p) => headCell(h('div', { class: 'tl-c', style: `width:${TL_COL_W}px`, title: p.name }, h('span', { class: 'pi' }, typeIcon(p.type)), ' ', p.name), p))) : null
   inner.append(h('div', { class: 'tl-hrow' }, sideHead, scale), grid)
 
   const ctx = { dbId, viewId, lo, ppd, sc }
@@ -129,7 +130,7 @@ function timelineView(dbp, view, rows, edit) {
       const bar = h('div', { class: 'tl-barx' + (edit ? ' ed' : ''), dataset: { row: r.id }, title: `${r.title || tt('제목 없음')}\n${tlFmt(sp.s)}${sp.e > sp.s ? ' → ' + tlFmt(sp.e) : ''}`,
         style: `left:${X(sp.s)}px;width:${Math.max(8, (sp.e - sp.s + 1) * ppd)}px` + (color && color !== 'default' ? `;--pc:var(--t-${color})` : '') },
       edit && sp.resizable && h('i', { class: 'rz l', dataset: { rz: 'l' } }),
-      h('span', { class: 'tl-bt' }, r.icon ? [iconNode(r.icon), ' '] : '', r.title || h('span', { class: 'faint' }, tt('제목 없음'))),
+      h('span', { class: 'tl-bt' }, r.icon ? [iconNode(r.icon), ' '] : '', titleView(r, { links: false }) || h('span', { class: 'faint' }, tt('제목 없음'))),
       edit && sp.resizable && h('i', { class: 'rz r', dataset: { rz: 'r' } }))
       if (edit) bar.addEventListener('pointerdown', (e) => tlDrag(e, ctx, r.id, bar, sp))
       else bar.addEventListener('click', (e) => rowClick(e, r.id, bar))
@@ -141,12 +142,14 @@ function timelineView(dbp, view, rows, edit) {
     }
     let side = null
     if (c.table) {
-      const tc = h('div', { class: 'tl-c title' + (edit ? ' ed' : ''), style: `width:${TL_TITLE_W}px` }, renderValue(r, propById(dbp, 'title')))
+      const tp = propById(dbp, 'title'), tc = h('div', { class: 'tl-c title' + (edit ? ' ed' : ''), style: `width:${TL_TITLE_W}px` }, renderValue(r, tp))
       if (!r.title) tc.append(h('span', { class: 'faint' }, tt('제목 없음')))
+      const tcopy = copyValueBtn(r, tp)
+      if (tcopy) tc.append(tcopy)
       tc.append(h('button', { class: 'db-open', title: tt('페이지로 열기'), onclick: (e) => { e.stopPropagation(); openRow(r.id, e.currentTarget) } }, tt('열기')))
       bindValueCell(tc, dbId, r.id, 'title')
       side = h('div', { class: 'tl-side', style: `width:${sideW}px` }, tc, cols.map((p) => {
-        const td = h('div', { class: 'tl-c' + (edit && editableProp(p) ? ' ed' : '') + ' t-' + p.type, style: `width:${TL_COL_W}px` }, renderValue(r, p))
+        const td = h('div', { class: 'tl-c' + (edit && editableProp(p) ? ' ed' : '') + ' t-' + p.type, style: `width:${TL_COL_W}px` }, renderValue(r, p), copyValueBtn(r, p))
         bindValueCell(td, dbId, r.id, p.id)
         return td
       }))
@@ -162,6 +165,8 @@ function timelineView(dbp, view, rows, edit) {
     track.addEventListener('click', (e) => add(dayAt(track, e.clientX)))
     return h('div', { class: 'tl-row addrow' }, c.table ? h('div', { class: 'tl-side', style: `width:${sideW}px` }, h('div', { class: 'tl-c tl-new', style: `width:${sideW}px`, onclick: () => add(today) }, ico(tt('+ 새로 만들기')))) : null, track)
   }
+  // 처음 불러오기(db-render.js loadCut): 그룹마다 "↓ 더 불러오기" 줄. 그룹 머리줄처럼 왼쪽 칸에 둔다
+  const moreEl = (cut) => cut.more && h('div', { class: 'tl-row tl-more' }, h('div', { class: 'tl-side' + (c.table ? '' : ' bare'), style: c.table ? `width:${sideW}px` : null }, cut.more), h('div', { class: 'tl-track', style: `width:${c.table ? W : 0}px` }))
   if (gp) {
     const itemOf = new Map(items.map((it) => [it.r, it]))
     for (const g of buildGroups(gp, view.groupCfg || {}, rows)) {
@@ -171,12 +176,16 @@ function timelineView(dbp, view, rows, edit) {
         groupLabel(gp, g, true), h('span', { class: 'cnt' }, groupCalcText(dbp, view, g.rows))]
       inner.append(h('div', { class: 'tl-row tl-g' + (folded ? ' folded' : ''), dataset: { group: g.key } }, h('div', { class: 'tl-side tl-gl', style: c.table ? `width:${sideW}px` : null }, lab), h('div', { class: 'tl-track', style: `width:${c.table ? W : 0}px` })))
       if (folded) continue
-      for (const s of subSeq(dbp, view, g.rows, false)) inner.append(subEl(dbp, view, s, (r) => rowEl(itemOf.get(r), g.opt ? g.opt.color : ''), edit))
+      const cut = loadCutSeq(dbId, view, 'g\u0001' + g.key, subSeq(dbp, view, g.rows, false))
+      for (const s of cut.items) inner.append(subEl(dbp, view, s, (r) => rowEl(itemOf.get(r), g.opt ? g.opt.color : ''), edit))
+      if (cut.more) inner.append(moreEl(cut))
       if (edit) inner.append(addEl(groupPreset(dbp, view, g.key)))
     }
   } else {
     const itemOf = new Map(items.map((it) => [it.r, it]))
-    for (const s of subSeq(dbp, view, rows, true)) inner.append(subEl(dbp, view, s, (r) => rowEl(itemOf.get(r) || { r, span: tlSpan(r, dp, ep) }, ''), edit))
+    const cut = loadCutSeq(dbId, view, '', subSeq(dbp, view, rows, true))
+    for (const s of cut.items) inner.append(subEl(dbp, view, s, (r) => rowEl(itemOf.get(r) || { r, span: tlSpan(r, dp, ep) }, ''), edit))
+    if (cut.more) inner.append(moreEl(cut))
     if (edit) inner.append(addEl({}))
   }
   if (!items.length && !edit) inner.append(h('div', { class: 'db-empty' }, tt('행이 없습니다')))

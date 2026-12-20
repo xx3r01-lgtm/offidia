@@ -32,6 +32,7 @@ function aiProp(dbp, key) {
 const aiOptNames = (p) => propOpts(p).map((o) => o.name).join(', ') || '(none)'
 function aiPropInfo(p, dbp) {
   const o = { id: p.id, name: p.name, type: p.type }
+  if (p.desc) o.description = p.desc
   if (p.options) o.options = p.options.map((x) => (p.type === 'status' ? { name: x.name, group: statusGroup(x) } : x.name))
   if (p.type === 'person') o.people = peopleOf().slice(0, 100).map((x) => x.name) // 고를 수 있는 사람(문서의 구성원)
   if (p.format && p.format !== 'number') o.number_format = p.format
@@ -81,9 +82,9 @@ function aiFilterInfo(dbp, list) {
     return { property: p ? p.name : n.prop, operator: n.op, ...(value !== '' && value != null ? { value } : null) }
   })
 }
-// 보기의 세부 설정(앱이 저장하는 모양 그대로): 열 너비 · 열 순서 · 계산 · 그룹 방식 · 하위 그룹 · 페이지 열기 방식 · 카드 · 차트 · 폼 · 타임라인 …
+// 보기의 세부 설정(앱이 저장하는 모양 그대로): 열 너비 · 열 순서 · 계산 · 그룹 방식 · 하위 그룹 · 페이지 열기 방식 · 카드 · 차트 · 폼 · 타임라인 · 불러오기 제한 …
 // 속성은 모델과 이름으로 주고받는다(aiMapViewProps가 이름 ↔ id를 바꾼다)
-const AI_VIEW_SETTINGS = ['widths', 'order', 'calc', 'colCalc', 'groupCfg', 'subGroup', 'subGroupCfg', 'open', 'card', 'cover', 'feed', 'chart', 'form', 'timeline', 'sub']
+const AI_VIEW_SETTINGS = ['widths', 'order', 'calc', 'colCalc', 'groupCfg', 'subGroup', 'subGroupCfg', 'open', 'card', 'cover', 'feed', 'chart', 'form', 'timeline', 'sub', 'limit']
 function aiMapViewProps(st, f) {
   const o = cloneJson(st)
   const keys = (x) => (isObj(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [f(k), v])) : x)
@@ -326,9 +327,10 @@ function aiOptions(list, p, keep = []) {
 const AI_PROP_PARAMS = {
   name: { type: 'string' },
   type: { type: 'string', enum: AI_DB_PROP_TYPES },
+  description: { type: 'string', description: `Optional guidance shown to people next to the property name, e.g. what to enter (up to ${PROP_DESC_MAX} characters; on update "" removes it).` },
   options: { type: 'array', description: 'For select, multi_select and status: the options (group for status: todo | doing | done). On update this is the complete new list: options left out are deleted.', items: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, color: { type: 'string', enum: OPT_COLORS }, group: { type: 'string', enum: ['todo', 'doing', 'done'] } } } },
   number_format: { type: 'string', enum: Object.keys(NUM_FORMATS) },
-  expression: { type: 'string', description: 'Formula, e.g. prop("Price") * prop("Qty") or if(prop("Done"), "✓", "")' },
+  expression: { type: 'string', description: 'Formula in Notion formula 2.0 syntax, e.g. prop("Price") * prop("Qty"), if(prop("Done"), "✓", ""), let(x, prop("Qty"), x * 2), or prop("Tasks").filter(current.prop("Status") == "Done").length() (a relation is a list of pages; current and index inside map/filter/find/findIndex/some/every).' },
   relation_database_id: { type: 'string', description: 'For relation: the database it links to ("self" for this database).' },
   two_way: { type: 'boolean', description: 'For relation: also add a matching property on the other database.' },
   rollup_relation: { type: 'string', description: 'For rollup: a relation property of this database.' },
@@ -359,6 +361,7 @@ function aiNewProp(s, c) {
 /** 속성의 유형별 필드를 s대로 채운다(p는 초안 또는 바꿀 속성의 사본). fresh: 새 속성(유형별 기본값을 넣는다) */
 function aiPropFields(p, s, c, fresh) {
   const type = p.type
+  if (s.description != null) { const d = cleanPropDesc(str(s.description)); if (d) p.desc = d; else delete p.desc }
   if (s.options != null) { if (!OPTION_TYPES.has(type)) throw aiErr(`options apply only to select, multi_select and status ("${p.name}" is ${type}).`); p.options = aiOptions(s.options, p, p.options || []) }
   else if (fresh && OPTION_TYPES.has(type)) p.options = type === 'status' ? statusDefault() : []
   if (s.number_format != null) {
@@ -629,7 +632,14 @@ function aiApplyView(dbp, v, s) {
   if (s.date) v.date = s.date
   if (s.hidden) v.hidden = s.hidden
   if (s.settings) {
+    const was = { groupCfg: v.groupCfg, subGroupCfg: v.subGroupCfg, chart: v.chart }
     for (const [k, x] of Object.entries(s.settings)) { if (x === null) delete v[k]; else v[k] = x }
+    for (const k of ['groupCfg', 'subGroupCfg', 'chart']) { // "주"로 묶는데 시작 요일을 안 주면: 이미 주로 묶여 있던 값, 아니면 이 브라우저 설정(사람이 고를 때와 같다)
+      const x = s.settings[k], unit = k === 'chart' ? 'xUnit' : 'by', old = was[k]
+      if (!isObj(x) || x[unit] !== 'week' || x.weekStart !== undefined) continue
+      const ws = isObj(old) && old[unit] === 'week' ? (old.weekStart === 1 ? 1 : 0) : UI_WEEK_START
+      if (ws === 1) v[k].weekStart = 1
+    }
     const nv = ((normalizeDb({ props: dbp.db.props, views: [cloneJson(v)] }) || {}).views || [])[0]
     if (nv) { for (const k of Object.keys(v)) delete v[k]; Object.assign(v, nv) }
   }
@@ -666,9 +676,11 @@ const AI_VIEW_ITEM = { type: 'object', properties: {
   hidden_properties: { type: 'array', items: { type: 'string' } },
   settings: { type: 'object', description: 'Other view settings, in the shape read_page shows (properties by name; null removes one): '
     + 'widths {Property: px}; order [Property…] (column order); calc {Property: count_all|count_values|unique|empty|not_empty|percent_empty|percent_not_empty|sum|average|median|min|max|range|earliest|latest|date_range|checked|unchecked|percent_checked|percent_unchecked} (footer); '
-    + 'groupCfg {by: relative|day|week|month|year|group|alpha, step, sort: asc|desc, hideEmpty, collapsed, hidden}; subGroup Property; subGroupCfg; open center|full (how rows open); card small|large and cover none|FilesProperty (gallery); feed {body: false}; '
-    + 'chart {kind: bar|hbar|line|donut, x: Property, xUnit: day|week|month|year, y: count|NumberProperty, agg: sum|avg|min|max, group: Property, sort: default|value_desc|value_asc|name_asc|name_desc, omitEmpty, legend, values, grid, height: small|medium|large}; '
-    + 'form {title, desc, fields: [{property, label?, desc?, required?}]}; timeline {unit: day|week|month|quarter|year, end: DateProperty, table: bool, cols: [Property…], deps: false}; sub parents|flat (sub-items display).' } } }
+    + 'groupCfg {by: relative|day|week|month|year|group|alpha, weekStart: 0|1 (by week: week starts Sunday|Monday; omit to keep the current one or use the user\'s setting), step, sort: asc|desc, hideEmpty, collapsed, hidden}; subGroup Property; subGroupCfg; open center|full (how rows open); card small|large and cover none|FilesProperty (gallery); feed {body: false}; '
+    + 'chart {kind: bar|hbar|line|donut, x: Property, xUnit: day|week|month|year, weekStart: 0|1 (like groupCfg), y: count|NumberProperty, agg: sum|avg|min|max, group: Property, sort: default|value_desc|value_asc|name_asc|name_desc, omitEmpty, legend, values, grid, height: small|medium|large}; '
+    + 'form {title, desc, fields: [{property, label?, desc?, required?}]}; timeline {unit: day|week|month|quarter|year, end: DateProperty, table: bool, cols: [Property…], deps: false}; sub parents|flat (sub-items display); '
+    + 'limit 10|25|50|100 (load limit of a database placed in a page — table, board, list, gallery, feed, timeline: rows drawn before a "Load more" button, per group or board column; '
+    + 'unset means 50, board 25, feed 10; a database opened as a full page always shows every row).' } } }
 
 aiAddTools([
   {
@@ -800,7 +812,7 @@ aiAddTools([
     parameters: { type: 'object', required: ['database_id'], properties: {
       database_id: { type: 'string' },
       add: { type: 'array', description: 'New properties, each like a create_database properties item.', items: { type: 'object', required: ['name', 'type'], properties: { name: { type: 'string' }, type: { type: 'string', enum: AI_DB_PROP_TYPES } } } },
-      update: { type: 'array', description: 'property (current name or id) plus the fields to change: name (new name), type (converts values), and the type fields of a create_database properties item (options = the complete new list, number_format, expression, relation_database_id, two_way, rollup_*, prefix, button_label, button_action).', items: { type: 'object', required: ['property'], properties: { property: { type: 'string' } } } },
+      update: { type: 'array', description: 'property (current name or id) plus the fields to change: name (new name), description, type (converts values), and the type fields of a create_database properties item (options = the complete new list, number_format, expression, relation_database_id, two_way, rollup_*, prefix, button_label, button_action).', items: { type: 'object', required: ['property'], properties: { property: { type: 'string' } } } },
       delete: { type: 'array', items: { type: 'string' }, description: 'Names or ids of properties to delete.' } } },
     prep(a) {
       const dbp = aiDb(a.database_id, { structure: true })
@@ -849,6 +861,7 @@ aiAddTools([
         if (s.two_way != null) bits.push(s.two_way ? tt('양방향') : tt('한쪽 방향(상대 속성 삭제)'))
         if (x.type === 'rollup' && (s.rollup_relation != null || s.rollup_property != null || s.rollup_calc != null)) bits.push(tt('롤업 → {calc}', { calc: ROLLUP_CALCS[x.calc] }))
         if (s.prefix != null) bits.push(tt('접두사 → {prefix}', { prefix: x.prefix || tt('(없음)') }))
+        if (s.description != null && (x.desc || '') !== (p.desc || '')) bits.push(x.desc ? tt('설명 → {desc}', { desc: aiClip(x.desc.replace(/\s*\n\s*/g, ' '), 60) }) : tt('설명 지움'))
         lines.push('- ' + tt('고침: {item}', { item: p.name + (bits.length ? ' — ' + bits.join(' · ') : '') }))
       }
       for (const g of gone) lines.push('- ' + tt('삭제: {name} (값 {n}개 지워짐)', { name: g.name, n: aiCountRows(dbp, (r) => !isEmptyVal(r, g)) }))
@@ -881,6 +894,7 @@ aiAddTools([
               if (s.two_way === false) unpairRelation(dbp, p, true)
               if (x.type === 'rollup') { p.rel = x.rel; p.target = x.target; p.calc = x.calc }
               if (s.prefix != null) p.prefix = x.prefix
+              if (s.description != null) { if (x.desc) p.desc = x.desc; else delete p.desc }
               if (x.type === 'button' && (s.button_label != null || s.button_action != null)) { p.label = x.label; p.action = x.action }
             }
             for (const g of gone) deleteProp(dbp.id, g.id)
