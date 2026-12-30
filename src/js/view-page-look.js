@@ -1,7 +1,7 @@
 // ---- 페이지 모양: 커버 · 글꼴 · 작은 텍스트 · 전체 너비 · 잠금 · 단어 수 ------------------------
 // 모델(페이지 필드, 모두 선택이고 꺼져 있으면 저장하지 않는다)
 //  - cover: 'preset:이름'(기본 제공) | 'asset:키'(파일에 담긴 이미지) | 'https://…'(링크) · coverPos: 세로 위치 0~100(기본 50)
-//  - font: 'serif' | 'mono' · smallText · fullWidth · locked: true
+//  - font: 'serif' | 'mono' | 'doc:이름'(문서에 담은 글꼴 — fonts.js) · smallText · fullWidth · locked: true
 //  - 페이지 사용자 지정: backlinks: 'open'(펼쳐 두기) | 'off'(숨기기) — 없으면 접어 둔 단추, discussion: 'off' — 페이지 맨 위 댓글 칸 숨기기
 //  - icon: 이모지 또는 이미지('asset:키' | 'https://…'). 이미지 아이콘은 iconNode()가 <img>로 그린다.
 const PAGE_FONTS = [['', tt('기본'), ''], ['serif', tt('세리프'), 'Georgia,"Noto Serif KR","Nanum Myeongjo",Batang,serif'], ['mono', tt('고정폭'), 'var(--mono)']]
@@ -20,7 +20,7 @@ function normalizePageLook(page) {
   if (cover) page.cover = cover; else delete page.cover
   const pos = Number(page.coverPos)
   if (cover && Number.isFinite(pos) && Math.round(pos) !== 50) page.coverPos = Math.max(0, Math.min(100, Math.round(pos))); else delete page.coverPos
-  if (page.font !== 'serif' && page.font !== 'mono') delete page.font
+  if (page.font !== 'serif' && page.font !== 'mono' && !(str(page.font).startsWith('doc:') && page.font.length > 4)) delete page.font // 'doc:이름' = 문서에 담은 글꼴(fonts.js)
   for (const k of ['smallText', 'fullWidth', 'locked']) { if (page[k]) page[k] = true; else delete page[k] }
   if (page.backlinks !== 'open' && page.backlinks !== 'off') delete page.backlinks
   if (page.discussion !== 'off') delete page.discussion
@@ -126,11 +126,11 @@ function initPageLook() {
       toast(tt('다시 잠갔습니다'))
     }
   } })
-  ui.status.before(ui.lockBadge)
+  ui.updBadge.after(ui.lockBadge)
   ui.cover = h('figure', { class: 'page-cover', hidden: true })
   ui.page.before(ui.cover)
   // ⋯ 메뉴를 누르는 순간 선택이 풀리므로(블록 선택), 단어 수에 쓸 선택 영역을 미리 잡아 둔다
-  document.addEventListener('mousedown', (e) => { if (e.target.closest && e.target.closest('.topbar')) selSnap = { at: Date.now(), sel: grabSelection() } }, true)
+  document.addEventListener('mousedown', (e) => { if (e.target.closest && e.target.closest('.topbar, .botbar')) selSnap = { at: Date.now(), sel: grabSelection() } }, true)
 }
 /** renderPage가 부른다: 글꼴·너비 클래스, 커버, 잠김 표시("커버 추가" 단추는 제목 위 단추 줄 — view-page.js pageTools) */
 function applyPageLook(p, edit) {
@@ -138,6 +138,8 @@ function applyPageLook(p, edit) {
   const cl = ui.page.classList
   cl.toggle('f-serif', p.font === 'serif' && !p.db)
   cl.toggle('f-mono', p.font === 'mono' && !p.db)
+  const df = !p.db && pageDocFont(p) // 문서에 담은 글꼴: 없어졌으면 기본 글꼴로 보인다
+  ui.page.style.fontFamily = df && docFontFamilies().includes(df) ? cssFamily(df) + ',var(--font)' : ''
   cl.toggle('small-text', !!p.smallText && !p.db)
   cl.toggle('full-width', (!!p.fullWidth || rowFullWidth(p)) && !p.db) // 행 페이지는 DB 레이아웃의 "전체 너비"도 따른다
   cl.toggle('has-cover', !!p.cover)
@@ -292,7 +294,7 @@ function openPicker(anchor, tabs, { onRemove = null, start = 0 } = {}) {
   const el = h('div', { class: 'menu epick' },
     h('div', { class: 'ep-tabs' }, btns, h('span', { class: 'sp' }), onRemove && h('button', { class: 'ep-x', onclick: () => { closeMenu(); onRemove() } }, tt('제거'))), body)
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu() } })
-  menu = { el, items: [], active: 0, keyboard: false }
+  menu = { el, items: [], active: 0, keyboard: false, anchor }
   const rect = anchor.getBoundingClientRect()
   placePopup(el, rect)
   const first = tabs[start] || tabs[0]
@@ -424,9 +426,11 @@ function decorateMoreMenu(anchor) {
   if (!m || !p) return
   m.el.classList.add('more-menu') // 켜고 끄는 항목(toggle)의 스위치는 openMenu가 그린다(ui-menu.js)
   if (S.mode === 'edit' && !p.db && !p.locked) {
-    m.el.prepend(h('div', { class: 'sec' }, tt('스타일')), h('div', { class: 'pl-fonts' }, PAGE_FONTS.map(([k, label, family]) =>
+    // 기본 · 세리프 · 고정폭, 그리고 문서에 담은 글꼴(fonts.js — 설정 › 일반에서 담는다)
+    const fonts = [...PAGE_FONTS, ...docFontFamilies().map((f) => ['doc:' + f, f, cssFamily(f)])]
+    m.el.prepend(h('div', { class: 'sec' }, tt('스타일')), h('div', { class: 'pl-fonts' + (fonts.length > 3 ? ' many' : '') }, fonts.map(([k, label, family]) =>
       h('button', { class: (p.font || '') === k ? 'on' : null, title: tt('{font} 글꼴', { font: label }), onmousedown: (e) => e.preventDefault(),
-        onclick: () => { setPageLook(p.id, 'font', k); openMoreMenu(anchor) } }, h('b', { style: family ? 'font-family:' + family : null }, 'Ag'), label))))
+        onclick: () => { setPageLook(p.id, 'font', k); openMoreMenu(anchor) } }, h('b', { style: family ? 'font-family:' + family : null }, 'Ag'), h('span', null, label)))))
   }
   m.el.append(pageStatsEl(p))
   placePopup(m.el, anchor.getBoundingClientRect())

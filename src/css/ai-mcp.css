@@ -1,7 +1,7 @@
 /* ---- MCP 서버 (ai-mcp.js): 설정 창 › MCP 에 바로 놓는 칸. 줄 · 구획 배치는 settings.css, 주소 · 토큰 칸 · 상태 글은 ai-providers.css ---- */
 .mcp-status{color:var(--muted)}
 .mcp-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.st-sec.mcp-srv .st-sec-head h3{flex:1;min-width:0}
+.st-sec.mcp-srv .st-sec-head h3,.st-sec.ai-custom .st-sec-head h3{flex:1;min-width:0}
 .st-sec-end .mcp-del{flex:none;width:26px;height:26px;display:grid;place-items:center;border:0;border-radius:6px;background:none;color:var(--faint);cursor:pointer;padding:0}
 .st-sec-end .mcp-del:hover{background:var(--hover);color:var(--danger)}
 .st-sec-end .mcp-del .icn{width:14px;height:14px}
@@ -19,3 +19,8 @@
 .mcp-badge{flex:none;font-size:10.5px;line-height:16px;padding:0 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .mcp-badge.ro{color:var(--ok)}
 .mcp-badge.danger{color:var(--danger)}
+/* OpenCode가 주는 서버 · 스킬(읽기 전용)과 허용 목록 (ai-opencode-access.js) */
+:is(.oc-servers,.oc-skills) .mcp-tool{cursor:default}
+.oc-none:empty{display:none}
+.oc-none{margin-top:4px;color:var(--faint)}
+.st-in.oc-allow{display:block;width:100%;margin-top:8px;font-family:var(--mono);font-size:12.5px;line-height:1.6;resize:vertical}

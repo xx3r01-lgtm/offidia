@@ -31,9 +31,11 @@ function clonePageTree(pages, rootId, rootAs = null) {
   const block = (b) => {
     const c = { ...b, id: bmap.get(b.id) || uid('b') }
     if (c.type === 'page') c.page = ref(c.page)
+    if (c.type === REF_TYPE) { c.page = ref(c.page); if (c.block && bmap.has(c.block)) c.block = bmap.get(c.block) } // 끼워 넣기: 함께 복제한 페이지 · 블록을 따라간다
     if (c.type === 'database') { c.db = ref(c.db); if (Array.isArray(c.views)) for (const v of c.views) { if (isObj(v) && v.db) v.db = ref(v.db); if (isObj(v) && Array.isArray(v.subOpen)) v.subOpen = v.subOpen.map(ref) } } // 링크된 보기의 하위 항목 펼침 상태
     if (c.type === 'synced') { if (!smap.has(c.sync)) smap.set(c.sync, 's-' + uid('b')); c.sync = smap.get(c.sync) }
     if (c.type === 'button' && Array.isArray(c.actions)) c.actions = btnRemapSteps(c.actions, ref, (u) => mapBlockHtml(u, fix)) // 단계가 가리키는 페이지 · DB · 관계형 값 · 템플릿 블록
+    if (c.type === 'plugin' && c.bind) Object.assign(c, plgNodeMapped(c, ref)) // 커스텀 블록의 데이터 연결
     return mapBlockHtml(c, fix) // 글 · 캡션 · 표의 칸(이미 깊은 사본이라 제자리에서 고친다)
   }
   const now = nowIso()
@@ -48,6 +50,7 @@ function clonePageTree(pages, rootId, rootAs = null) {
     // 관계형: 함께 복제된 DB끼리는 사본끼리 잇고, 묶음 밖의 DB와는 한쪽 방향으로 남긴다(밖의 짝 속성은 사본을 모른다)
     if (isObj(c.db) && Array.isArray(c.db.props)) for (const x of c.db.props) if (x.type === 'relation') { if (pmap.has(x.db)) x.db = pmap.get(x.db); else delete x.pair }
     if (isObj(c.db)) c.db.props = btnRemapProps(c.db.props, ref) // 버튼 단계: 함께 찍어 낸 DB · 페이지는 사본으로
+    if (isObj(c.db) && Array.isArray(c.db.views)) c.db.views = c.db.views.map((v) => plgNodeMapped(v, ref)) // 커스텀 보기의 데이터 연결
     if (isObj(c.db) && isObj(c.db.layout)) c.db.layout = rowLayoutRemapped(c.db.layout, ref) // 레이아웃 탭: 함께 찍어 낸 DB는 사본으로
     if (isObj(c.props)) for (const [k, v] of Object.entries(c.props)) c.props[k] = Array.isArray(v) ? v.map(ref) : ref(v)
     c.blocks = (c.blocks || []).map(block)
@@ -170,6 +173,8 @@ function newPageFromTemplate(tpl, parentId = null) {
   const src = tplSource(tpl)
   const { root, pages } = clonePageTree(src.pages, src.root)
   root.parent = parentId
+  const at = new Date()
+  for (const q of pages) if (!q.tpl) resolveDynBlocks(q.blocks, at) // 템플릿의 오늘 → 만드는 날(template-dyn-dates.js). 안의 행 템플릿은 그대로
   commit(() => {
     addPagesUnder(parentId, pages)
     if (parentId) { S.expanded.add(parentId); lsSet(expandKey(), [...S.expanded]) }
@@ -185,6 +190,8 @@ function fillFromTemplate(tpl, pageId, blockId = null) {
   const src = tplSource(tpl)
   const asDb = !!src.pages.find((q) => q.id === src.root).db // 루트가 데이터베이스인 템플릿은 인라인 데이터베이스로 넣는다
   const { root, pages } = clonePageTree(src.pages, src.root, asDb ? null : p.id)
+  const at = new Date()
+  for (const q of pages) if (!q.tpl) resolveDynBlocks(q.blocks, at) // 템플릿의 오늘 → 넣는 날(template-dyn-dates.js)
   commit(() => {
     let list = root.blocks
     if (asDb) { root.parent = p.id; list = [newBlock('database', { db: root.id })] }
@@ -194,7 +201,8 @@ function fillFromTemplate(tpl, pageId, blockId = null) {
       if (anchor && isRich(anchor.type) && !htmlToText(anchor.html)) p.blocks.splice(i, 1, ...list); else p.blocks.splice(i + 1, 0, ...list)
     } else {
       p.blocks = list
-      if (!p.title) { p.title = root.title; if (!asDb && richTitle(root)) p.titleHtml = richTitle(root) } // 서식 제목째(page-title.js)
+      // 새로 만든 페이지는 기본 제목('새 페이지' — addPage)을 달고 있다: 사람이 지은 제목이 아니므로 템플릿의 제목으로 바꾼다
+      if (!p.title || p.title === tt('새 페이지')) { p.title = root.title; delete p.titleHtml; if (!asDb && richTitle(root)) p.titleHtml = richTitle(root) } // 서식 제목째(page-title.js)
       if (!p.icon) p.icon = root.icon
       if (!asDb) for (const k of ['cover', 'coverPos', 'font', 'smallText', 'fullWidth']) if (root[k] != null && p[k] == null) p[k] = root[k]
       if (!asDb && pageTags(root).length) setPageTags(p, [...pageTags(p), ...pageTags(root)]) // 템플릿의 태그는 더한다

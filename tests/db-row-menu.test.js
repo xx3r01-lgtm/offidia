@@ -5,7 +5,8 @@
 const H = require('./lib/harness'), { ok, eq } = H
 
 ;(async () => {
-  const T = await H.open({ kind: 'full', hash: '#p/p-dm-tasks', edit: true })
+  // 화면을 높게: 월말 일정은 달력 맨 아랫줄에 놓여, 낮은 화면에서는 누를 때 스크롤되어 메뉴가 닫히거나 잰 좌표가 어긋난다
+  const T = await H.open({ kind: 'full', hash: '#p/p-dm-tasks', edit: true, viewport: { width: 1300, height: 1600 } })
   const { page } = T
   const DB = 'p-dm-tasks'
   const tab = async (viewId, sel) => { await page.click(`.db-tab[data-view="${viewId}"]`); await page.waitForSelector(sel) }

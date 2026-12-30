@@ -62,7 +62,7 @@ async function plgOp(src, op, args) {
       const type = str(b.type) || 'p'
       if (!KNOWN_TYPES.has(type) || PLG_LOCKED_TYPES.has(type)) throw new Error('unsupported block type ' + JSON.stringify(type))
       if (type === 'plugin' && str(b.plugin) !== rec.id) throw new Error('a plugin can only add its own plugin blocks')
-      return plgCheckUrls(rec, normalizeBlock({ ...b, type }, uid('b')))
+      return plgCheckUrls(rec, normalizeBlock({ ...b, type, bind: undefined }, uid('b'))) // 데이터 연결은 사용자만 정한다
     })
   }
   /** 넣을 자리: o.after(그 블록과 하위 블록 뒤) · o.before(그 블록 앞) · 없으면 끝 */
@@ -76,6 +76,8 @@ async function plgOp(src, op, args) {
     }, { page: p })
     return made.map((b) => b.id)
   }
+  /** 태그 목록: 이미 쓰는 모양으로 맞춘다. 목록이 아니면 조용히 버리지 않고 알린다 */
+  const tagsOf = (v, keep) => { if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new Error('tags must be an array of strings'); return tagCanon(v, keep) }
   const plgIconValue = (v) => { if (/^[a-z][\w+.-]*:\/\//i.test(v.trim()) || /^(asset|blob):/i.test(v.trim())) throw new Error('page icon: use an emoji, "icon:<lucide name>" or a data: URL'); return v.trim().slice(0, 200) }
   // 플러그인 페이지 · 블록이 아닌 남의 것을 aiErr(ai-agent.js)로 거절한 글은 그대로 넘긴다
   const ai = (f) => { try { return f() } catch (e) { if (e && e.aiTool) throw new Error(e.message); throw e } }
@@ -109,6 +111,7 @@ async function plgOp(src, op, args) {
       if (parent && pageById(parent).db) throw new Error('to add a row to a database, use doc.addRow')
       const np = newPage(str(o.title).slice(0, 500), parent)
       if (typeof o.icon === 'string') np.icon = plgIconValue(o.icon)
+      if (o.tags !== undefined) setPageTags(np, tagsOf(o.tags))
       if (o.blocks) np.blocks = cleanBlocks(o.blocks)
       else if (typeof o.markdown === 'string') np.blocks = cleanBlocks(mdToBlocks(o.markdown.slice(0, 500000), { join: true }))
       if (!np.blocks.length) np.blocks.push(newBlock('p'))
@@ -118,7 +121,9 @@ async function plgOp(src, op, args) {
     case 'doc.updatePage': {
       need('doc:write'); editing()
       const p = open(pageOf(args[0])), o = isObj(args[1]) ? args[1] : {}
+      const tags = o.tags === undefined ? null : tagsOf(o.tags, pageTags(p))
       commit(() => {
+        if (tags) setPageTags(p, tags)
         if (typeof o.title === 'string') { p.title = o.title.replace(/\n/g, ' ').slice(0, 500); delete p.titleHtml }
         if (typeof o.icon === 'string') p.icon = plgIconValue(o.icon)
       }, { page: p })
@@ -137,7 +142,7 @@ async function plgOp(src, op, args) {
       const i = p.blocks.findIndex((b) => b.id === id)
       if (i < 0) throw new Error('no block ' + JSON.stringify(id) + ' on that page')
       if (!own(p.blocks[i])) throw new Error('this block cannot be changed by a plugin')
-      const next = { ...p.blocks[i], ...patch, id }
+      const next = { ...p.blocks[i], ...patch, id, bind: p.blocks[i].bind } // 데이터 연결은 사용자만 정한다
       const type = str(next.type) || 'p'
       if (!KNOWN_TYPES.has(type) || !own({ ...next, type })) throw new Error('unsupported block type ' + JSON.stringify(type))
       const nb = plgCheckUrls(rec, normalizeBlock({ ...next, type }, id))
@@ -190,17 +195,17 @@ async function plgOp(src, op, args) {
     }
     // -- 블록 틀: 자기 블록의 데이터와 마지막 모습 --
     case 'block.update': {
-      if (src.type !== 'block' || !src.blockId) throw new Error('block.update works only inside a plugin block')
+      if (src.type !== 'block' || !(src.blockId || src.mod)) throw new Error('block.update works only inside a plugin block')
       editing()
-      const p = pageById(src.pageId), b = p && p.blocks.find((x) => x.id === src.blockId)
-      if (!b || b.type !== 'plugin') throw new Error('the block is gone')
+      const p = pageById(src.pageId), b = plgNodeAt(plgRefOf(src))
+      if (!p || !b) throw new Error('the block is gone')
       open(p)
       const data = plgJsonValue(args[0], 'data'), snap = args[1] === undefined ? undefined : plgSnap(args[1])
       commit(() => {
         b.data = data
         if (snap) b.snap = snap; else if (snap === null) delete b.snap
       }, { render: false, page: p })
-      src.sig = plgViewSig(b, p) // 보낸 쪽에 같은 데이터를 다시 보내지 않는다
+      src.sig = JSON.stringify(plgBlockMsg(src)) // 보낸 쪽에 같은 데이터를 다시 보내지 않는다
       return true
     }
     // -- 화면 --
@@ -208,7 +213,7 @@ async function plgOp(src, op, args) {
     case 'ui.progress': plgProgress(rec.id, str(args[0]).slice(0, 200)); return true
     case 'ui.openPage': { const p = pageOf(args[0]); go(p.id); return true }
     case 'ui.openPanel': plgOpenPanel(rec.id, str(args[0])); return true
-    case 'ui.closePanel': plgClosePanel(); return true
+    case 'ui.closePanel': plgClosePanel(rec.id); return true
     // -- 문서에 함께 저장되는 값(설정 아닌 것) --
     case 'storage.get': { const d = plgDataOf(rec.id); return d && 'storage' in d ? cloneJson(d.storage) : null }
     case 'storage.set': {
@@ -234,7 +239,7 @@ async function plgOp(src, op, args) {
       return plgAiComplete(src, isObj(args[0]) ? args[0] : {})
     }
   }
-  throw new Error('unknown operation ' + JSON.stringify(op))
+  return plgDataOp(src, op, args) // 연결한 데이터 · 바깥 링크(plugins-data.js)
 }
 // ---- 문서의 플러그인 값(pluginData: { 플러그인 id → { storage?, settings? } }) · 이 브라우저의 비밀 ----
 const plgDataOf = (id) => (isObj(S.doc.pluginData) && isObj(S.doc.pluginData[id]) ? S.doc.pluginData[id] : null)

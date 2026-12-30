@@ -1,12 +1,13 @@
 /* 팝오버 */
-.dbpop{position:fixed;z-index:55;background:var(--bg);box-shadow:var(--shadow);border-radius:8px;min-width:240px;max-width:340px;max-height:70vh;overflow:auto;padding:8px;font-size:14px}
+.dbpop{position:fixed;z-index:55;background:var(--bg);box-shadow:var(--shadow);border-radius:8px;min-width:240px;max-width:340px;max-height:min(70vh,calc(var(--vvh,100vh) - 16px));overflow:auto;padding:8px;font-size:14px}
 .dbpop.wide{min-width:300px;max-width:470px}
 .dbpop.view-settings{width:min(316px,calc(100vw - 16px));min-width:0;max-width:none}
 .vsettings-head{display:flex;align-items:center;gap:6px;min-height:29px;padding:0 4px 5px;font-size:12px;color:var(--muted);font-weight:600}
 .vsettings-head button{display:grid;place-items:center;width:23px;height:23px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;padding:0}
 .vsettings-head button:hover{background:var(--hover);color:var(--fg)}
 .vsettings-head button svg{width:14px;height:14px}
-.vsettings-close{margin-left:auto}
+.vsettings-close{margin-inline-start:auto}
+.vpop .lay-q{display:block;width:100%}
 .vsettings-name{display:flex;align-items:center;gap:8px;padding:3px 5px 6px;color:var(--muted)}
 .vsettings-name .vname{margin:0}
 .vsettings-name>svg{width:15px;height:15px;flex:none}
@@ -19,6 +20,9 @@
 .vsetting-chevron{color:var(--faint)}
 .dbpop .vsettings-section{margin-top:8px;border-top:1px solid var(--line);padding-top:9px}
 .dbpop .sec{padding:8px 4px 4px;font-size:12px;color:var(--faint);font-weight:600}
+.dbpop .pvis-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dbpop .pvis-all{border:0;border-radius:4px;background:transparent;color:var(--accent);font-weight:500;padding:1px 4px;cursor:pointer;white-space:nowrap}
+.dbpop .pvis-all:hover{background:var(--hover)}
 .dbpop input[type=text],.dbpop input[type=date],.dbpop input[type=time],.dbpop input[type=datetime-local],.dbpop select{font:inherit;font-size:14px;color:var(--fg);background:var(--side);border:1px solid var(--line);border-radius:5px;padding:4px 8px;outline:none;min-width:0}
 .dbpop input:focus,.dbpop select:focus{border-color:var(--accent)}
 .dbpop .pname,.dbpop .vname,.dbpop .oq,.dbpop .pq,.dbpop .dq{width:100%;margin-bottom:4px}
@@ -27,7 +31,7 @@
 .dbpop .vpop .row .lb{width:88px} /* 보기 설정: "처음 불러오기"가 한 줄에 */
 .dbpop .row select{flex:1}
 .dbpop .acts{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-top:6px;padding-top:4px}
-.dbpop .pb{border:0;background:none;text-align:left;padding:5px 6px;border-radius:5px;cursor:pointer;font-size:14px}
+.dbpop .pb{border:0;background:none;text-align:start;padding:5px 6px;border-radius:5px;cursor:pointer;font-size:14px}
 .dbpop .pb:hover{background:var(--hover)}
 .dbpop .pb.danger{color:var(--danger)}
 .dbpop .pb.x{color:var(--faint);padding:2px 7px;flex:none}
@@ -43,8 +47,8 @@
 .property-name .pname{margin:0}
 /* 속성 설명: 이름 칸 안 오른쪽 ⓘ 단추, 누르면 이름 아래 설명 칸(Enter 저장 · Shift+Enter 줄바꿈) */
 .pname-wrap{position:relative;flex:1;min-width:0;display:flex}
-.pname-wrap .pname{padding-right:30px}
-.pdesc-btn{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:24px;height:24px;padding:0;border:0;border-radius:4px;background:none;color:var(--faint);display:grid;place-items:center;cursor:pointer}
+.pname-wrap .pname{padding-inline-end:30px}
+.pdesc-btn{position:absolute;inset-inline-end:3px;top:50%;transform:translateY(-50%);width:24px;height:24px;padding:0;border:0;border-radius:4px;background:none;color:var(--faint);display:grid;place-items:center;cursor:pointer}
 .pdesc-btn:hover{background:var(--hover);color:var(--muted)}
 .pdesc-btn.on,.pdesc-btn[aria-expanded=true]{color:var(--muted)}
 .pdesc-btn .icn{width:15px;height:15px}
@@ -54,13 +58,19 @@
 .property-main .pb,.status-option-detail .pb{color:var(--fg);min-height:28px}
 .property-main .pb.danger,.status-option-detail .pb.danger{color:var(--danger)}
 .property-main .property-settings,.dbpop :is(.status-option,.property-type-option){display:flex;align-items:center;gap:6px;width:100%;min-height:30px;color:var(--fg)}
-.property-main .property-action{display:flex;align-items:center;gap:7px}
+.property-main .property-action{display:flex;align-items:center;gap:.45em}
 .property-main :is(.property-settings,.property-action)>svg{width:15px;height:15px;color:var(--muted);flex:none}
+.property-main .property-action>svg:first-child{width:1.25em;height:16px} /* 다른 동작 단추의 아이콘 칸(.bi — icons.css)과 같은 폭: 글자가 한 세로줄에서 시작한다 */
+/* 상태 열의 "다음과 같이 표시": 다른 동작 줄처럼 아이콘 · 이름, 고르기는 오른쪽에 */
+.property-main .row.st-show{gap:7px;min-height:28px;padding:0 0 0 6px;color:var(--fg)}
+.property-main .row.st-show>svg{width:15px;height:15px;color:var(--muted);flex:none}
+.property-main .row.st-show .lb{width:auto;flex:1;min-width:0;color:inherit;white-space:nowrap}
+.property-main .row.st-show select{flex:none;width:auto;max-width:120px}
 .property-settings[aria-expanded=true],.status-option[aria-expanded=true],.property-type-option[aria-pressed=true]{background:var(--hover)}
-.property-chevron{display:flex;align-items:center;margin-left:auto;color:var(--faint)}
+.property-chevron{display:flex;align-items:center;margin-inline-start:auto;color:var(--faint)}
 .property-chevron svg{width:13px;height:13px}
 .property-settings:focus-visible,.status-option:focus-visible,.status-option-detail button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.status-options,.status-option-detail,.property-types{width:216px;padding:8px;border-left:1px solid var(--line)}
+.status-options,.status-option-detail,.property-types{width:216px;padding:8px;border-inline-start:1px solid var(--line)}
 /* 유형 목록은 패널 높이를 다 쓴다: 제 높이는 정해 둔 값만 내고(contain:size) 왼쪽 메뉴 높이에 맞춰 늘거나 준다 */
 .property-types{display:flex;flex-direction:column;contain:size;contain-intrinsic-block-size:min(400px,48vh)}
 .property-types-list{flex:1;min-height:0;overflow:auto}
@@ -70,17 +80,17 @@
 .status-group-title .status-add{display:grid;place-items:center;width:26px;height:26px;color:var(--muted)}
 .status-add svg{width:14px;height:14px}
 .status-option .pill{min-width:0}
-.status-default{font-size:12px;color:var(--muted);margin-left:auto}
-.status-default+.property-chevron{margin-left:0}
+.status-default{font-size:12px;color:var(--muted);margin-inline-start:auto}
+.status-default+.property-chevron{margin-inline-start:0}
 .status-option-name{width:100%}
 .status-option-detail .row{justify-content:space-between;padding-inline:6px}
 .status-option-detail .row select{flex:0 1 auto;max-width:70%}
 .status-colors{display:grid;gap:1px}
 .status-colors .pb{display:flex;align-items:center;gap:8px}
-.status-colors .pb>svg{margin-left:auto;width:14px;height:14px;color:var(--accent)}
+.status-colors .pb>svg{margin-inline-start:auto;width:14px;height:14px;color:var(--accent)}
 @media(max-width:710px){
   .property-panels{flex-wrap:wrap;width:min(320px,calc(100vw - 16px))}
-  .property-main,.status-options,.status-option-detail,.property-types{width:100%;border-left:0}
+  .property-main,.status-options,.status-option-detail,.property-types{width:100%;border-inline-start:0}
   .status-options,.status-option-detail,.property-types{border-top:1px solid var(--line)}
   /* 좁은 화면: 패널이 아래로 쌓이니 팝오버째 스크롤하고, 유형 목록만 제 높이를 줄여 스크롤 */
   .dbpop.property-pop{display:block;overflow:auto}
@@ -92,13 +102,13 @@
 .dbpop .sw-btn:hover{background:var(--hover)}
 .dbpop .cur{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .dbpop .cur:empty{display:none}
-.dbpop .cur .x{margin-left:4px;cursor:pointer;color:var(--muted);font-weight:400}
+.dbpop .cur .x{margin-inline-start:4px;cursor:pointer;color:var(--muted);font-weight:400}
 .dbpop .olist{margin-top:2px}
 .dbpop .oi{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:5px;cursor:pointer}
 .dbpop .oi.active{background:var(--hover)}
-.dbpop .oi .ck{color:var(--accent);margin-left:auto}
-.dbpop .oi .oe{margin-left:auto;border:0;background:none;color:var(--faint);border-radius:4px;cursor:pointer;opacity:0;padding:0 6px}
-.dbpop .oi .ck+.oe{margin-left:0}
+.dbpop .oi .ck{color:var(--accent);margin-inline-start:auto}
+.dbpop .oi .oe{margin-inline-start:auto;border:0;background:none;color:var(--faint);border-radius:4px;cursor:pointer;opacity:0;padding:0 6px}
+.dbpop .oi .ck+.oe{margin-inline-start:0}
 .dbpop .oi.active .oe{opacity:1}
 .dbpop .oi .oe:hover{background:var(--press)}
 .dbpop .frow{flex-wrap:wrap;border-bottom:1px dashed var(--line);padding:6px 0}

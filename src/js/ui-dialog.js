@@ -1,7 +1,8 @@
 // ---- 대화상자와 알림 -----------------------------------------------------------
 /** actions: [{label, value, primary, danger, run}] — run은 클릭(사용자 제스처) 안에서 바로 실행된다.
- *  onOpen({ el, close }): 띄운 뒤 한 번 불린다. close(v)로 단추 없이 닫을 수 있다(기다리던 일이 끝났을 때 등). */
-function modal({ title, body, actions = [{ label: tt('확인'), value: true, primary: true }], onOpen }) {
+ *  onOpen({ el, close }): 띄운 뒤 한 번 불린다. close(v)로 단추 없이 닫을 수 있다(기다리던 일이 끝났을 때 등).
+ *  head: true → .xp-head(icon + 제목 + 닫기 단추), cls → .modal에 덧붙일 class. */
+function modal({ title, body, actions = [{ label: tt('확인'), value: true, primary: true }], onOpen, icon = '', head = false, cls = '' }) {
   closeMenu(); hideFmt()
   return new Promise((resolve) => {
     let done = false
@@ -9,8 +10,12 @@ function modal({ title, body, actions = [{ label: tt('확인'), value: true, pri
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null) } }
     const btns = actions.map((a) => h('button', { class: a.primary ? 'primary' : a.danger ? 'danger' : null,
       onclick: () => finish(a.run ? a.run() : a.value === undefined ? null : a.value) }, ico(a.label)))
+    const titleEl = head
+      ? h('div', { class: 'xp-head' }, h('h2', null, icon ? iconSlot(icon) : null, title),
+        h('button', { type: 'button', class: 'xp-x', title: tt('닫기 (Esc)'), 'aria-label': tt('닫기'), onclick: () => finish(null) }, svgIcon('x')))
+      : h('h2', null, title)
     const back = h('div', { class: 'modal-back', onmousedown: (e) => { if (e.target === back) finish(null) } },
-      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, h('h2', null, title),
+      h('div', { class: 'modal' + (cls ? ' ' + cls : ''), role: 'dialog', 'aria-modal': 'true' }, titleEl,
         typeof body === 'string' ? h('p', null, body) : body, h('div', { class: 'acts' }, btns)))
     document.body.append(back)
     document.addEventListener('keydown', onKey, true)
@@ -20,12 +25,12 @@ function modal({ title, body, actions = [{ label: tt('확인'), value: true, pri
   })
 }
 let toastEl = null, toastTimer = 0
-/** o.busy: 앞에 도는 표시(일이 끝날 때까지 떠 있는 진행 알림). o.anchor: 화면 아래가 아니라 그 요소 바로 밑에 띄운다(누른 단추의 결과) */
+/** 알림: 한 일의 결과 · 안내. 진행(…하는 중 · 비율)은 알림이 아니라 상단 바의 상태 표시에 보인다(sync-progress.js의 busyJob).
+ *  o.anchor: 화면 아래가 아니라 그 요소 바로 밑에 띄운다(누른 단추의 결과) */
 function toast(msg, ms = 2800, o = {}) {
   if (!toastEl) { toastEl = h('div', { class: 'toast', role: 'status' }); document.body.append(toastEl) }
   toastEl.textContent = msg
   toastEl.classList.remove('mo-leaving')
-  toastEl.classList.toggle('toast-busy', !!o.busy)
   if (!toastEl.hidden) moBump(toastEl) // 떠 있는 알림에 새 글: 살짝 다시 튄다
   toastEl.hidden = false
   toastPlace(o.anchor)
@@ -42,14 +47,8 @@ function toastPlace(anchor) {
   toastEl.style.right = '8px'
   const w = toastEl.offsetWidth
   toastEl.style.right = Math.round(Math.max(8, Math.min(vw - w - 8, vw - (r.left + r.width / 2) - w / 2))) + 'px'
-  toastEl.style.top = Math.round(r.bottom + 8) + 'px'
-}
-/** 떠 있는 알림의 글만 바꾸고 시간을 늘린다(진행처럼 자주 바꿀 때 — 튀지 않게). 닫혀 있으면 새로 띄운다 */
-function toastUpdate(msg, ms = 2800) {
-  if (!toastEl || toastEl.hidden || toastEl.classList.contains('mo-leaving') || toastEl.matches('.toast-busy,.toast-at')) { toast(msg, ms); return }
-  if (toastEl.textContent !== msg) toastEl.textContent = msg
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => moHide(toastEl), ms)
+  const th = toastEl.offsetHeight, over = r.bottom + 8 + th > innerHeight // 하단 표시줄의 항목처럼 아래에 자리가 없으면 위에
+  toastEl.style.top = Math.round(over ? r.top - 8 - th : r.bottom + 8) + 'px'
 }
 function hideToast() { clearTimeout(toastTimer); if (toastEl && !toastEl.hidden) moHide(toastEl) }
 function copyText(text, msg) {

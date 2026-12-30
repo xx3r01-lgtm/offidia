@@ -1,0 +1,3 @@
+/* ---- 기기 간 동기화(sync-p2p.js): 설정 창의 신호 릴레이 칸 · 오류 글. 공유 단추와 팝오버는 share.css ---- */
+.p2p-err{color:var(--danger)}
+.p2p-relays{width:min(320px,100%);box-sizing:border-box;font-family:var(--mono);font-size:12px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);resize:vertical}

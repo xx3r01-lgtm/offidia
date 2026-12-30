@@ -43,7 +43,7 @@ async function ensureWrite(handle, interactive) {
 // 다른 폴더의 파일(같은 배포본에서 나온 사본, 시작 문서 그대로인 다른 빌드)이 기억돼 있을 수 있다. 그 파일에 이으면 그 문서가
 // 화면을 덮고 편집이 그 파일에 저장된다. 그래서 기억한 핸들은 이 글과 같은 파일일 때만 쓴다(adopt의 own).
 let ownBody = null
-const isOwnBlock = (b) => b != null && (normBlock(b) === normBlock(BOOT_BLOCK) || (ownBody != null && normBlock(b) === normBlock(ownBody)))
+const isOwnBlock = (b) => b != null && (normBlock(b) === normBlock(encBootPlain ?? BOOT_BLOCK) || (ownBody != null && normBlock(b) === normBlock(ownBody))) // 잠근 문서는 푼 글로(doc-crypt.js)
 /**
  * 핸들을 이 문서의 저장 대상으로 삼는다. 저장 대상을 정하는 일과 내용을 맞추는 일을 나눠서 한다:
  *  1. 파일을 읽어 지금 화면과 견준다.
@@ -63,7 +63,7 @@ async function adopt(handle, interactive, trusted = false, own = false) {
   if (!handle.cloud && MIRROR.handle) { try { await mirrorFlush() } catch { /* 아래에서 견줘 묻는다 */ } }
   if (!(await ensureWrite(handle, interactive))) { if (interactive) toast(tt('쓰기 권한이 없어 연결하지 못했습니다')); return false }
   let file, r
-  try { file = await handle.getFile(); r = await readDocFile(file) } catch (err) { // 큰 파일은 조각으로 읽는다
+  try { file = await handle.getFile(); r = await readDocFile(file, { adopt: true }) } catch (err) { // 큰 파일은 조각으로 읽는다. 잠긴 파일이면 그 키로 계속 잠근다(doc-crypt.js)
     if (interactive && !handle.signal?.aborted) toast(tt('파일을 읽을 수 없습니다: {error}', { error: err.message || err.name }))
     return false
   }
@@ -73,12 +73,15 @@ async function adopt(handle, interactive, trusted = false, own = false) {
   const say = (title, body) => interactive && modal({ title, body, actions: [{ label: tt('확인'), value: true, primary: true }] })
   if (block === null) { await say(tt('offidia 문서가 아닙니다'), tt('{name}에는 문서 블록(#{id})이 없습니다. 지금 열려 있는 이 HTML 파일을 선택하세요.', { name: handle.name, id: DOC_BLOCK_ID })); return false }
   const disk = block ? parseDocText(block, r.assets) : null
+  if (r.needPass) { await say(tt('잠긴 문서'), tt('{name}은(는) 암호로 잠겨 있어 연결하지 않았습니다. 다시 연결하면서 암호를 넣으세요.', { name: handle.name })); return false }
   if (block && !disk) { await say(tt('문서를 읽을 수 없습니다'), tt('{name}의 문서 JSON이 손상되어 있어 연결하지 않았습니다. 파일을 고친 뒤 다시 시도하세요.', { name: handle.name })); return false }
   // how: 무엇을 했는지(알림 글) — same 내용이 같음 · empty 빈 파일에 씀 · mine 화면의 변경을 씀 · sync 파일을 따라감 · load/overwrite 사용자가 고름
   let action = disk ? 'keep' : 'overwrite', how = disk ? 'same' : 'empty'
+  const edited = mirrorFileEdited(handle) // cloud-mirror.js
   if (disk && !docSame(disk, S.doc)) {
-    // mine: 화면에 이 파일(클라우드)에 없는 변경이 있다. 이 HTML 파일에만 쓰고 클라우드에는 아직 올리지 못한 변경도 그렇다(cloudLocalAhead)
-    const sameDoc = disk.docId === S.doc.docId, mine = dirty() || cloudLocalAhead(handle), known = isOwnBlock(block)
+    // mine: 화면에 이 파일(클라우드)에 없는 변경이 있다. 이 HTML 파일에만 쓰고 클라우드에는 아직 올리지 못한 변경(cloudLocalAhead)도,
+    // 앱을 닫아 둔 동안 다른 프로그램(편집기, AI 에이전트)이 이 HTML 파일을 고친 것(edited)도 그렇다. 이때 클라우드가 이 파일에 마지막으로 쓴 그대로면 묻지 않고 올린다
+    const sameDoc = disk.docId === S.doc.docId, mine = dirty() || cloudLocalAhead(handle) || edited, known = isOwnBlock(block) || (edited && !mirrorBootBorrowed(handle) && mirrorKnows(handle, block))
     if (sameDoc && known && mine) { action = 'overwrite'; how = 'mine' }
     else if ((sameDoc || trusted) && !mine && (trusted || own || !interactive)) { action = 'load'; how = 'sync' }
     else if (!interactive) return false
@@ -105,10 +108,12 @@ async function adopt(handle, interactive, trusted = false, own = false) {
     S.carried = !interactive && !handle.dav && !isOwnBlock(block) ? { from: handle.cloud ? CLOUD[handle.cloud].name : handle.name, cloud: !!handle.cloud } : null
   }
   if (action === 'overwrite') S.savedRev = -1
+  if (edited) mirrorFileSettled(action === 'overwrite')
   void persistHandle(handle)
   startPolling()
   renderStatus()
   if (dirty()) flush()
+  void updRaiseRemote(handle) // 클라우드 · WebDAV 파일의 앱이 옛 버전이면 지금 앱으로(app-update.js)
   // 무엇을 했는지 알린다. 클라우드는 부르는 쪽(cloud-ui.js · cloud-core.js)이 알리고, 기억한 이 파일에 말없이 다시 이은 것은 알리지 않는다
   if (interactive && !handle.cloud && !(own && how === 'same')) {
     const name = handleLabel(handle)
@@ -401,6 +406,8 @@ function disconnect(forget) {
   clearTimeout(F.timer)
   const old = F.handle
   if (old && F.own && F.lastBody != null) ownBody = F.lastBody // 이 페이지 자신의 파일: 끊은 뒤 다시 이을 때 알아보게
+  if (!forget && mirrorOwnFile(old)) MIRROR.known = old // 클라우드로 옮긴 뒤 함께 저장할 때 이 파일을 다시 고르지 않게(cloud-mirror.js)
+  if (old) DRAFT.noBase = !F.own // 임시본을 이 파일의 내용과 견줄 수 있는가(browser-draft.js)
   Object.assign(F, { handle: null, shell: null, stamp: null, seen: null, lastBody: null, lastAssets: null, lastPlugins: null, size: 0, conflict: null, error: null, firstPending: 0, own: false })
   mirrorStop() // 클라우드와 함께 이 HTML 파일에 쓰던 것도 멈춘다(켜 둔 것은 이어 둔 파일에 남는다 — cloud-mirror.js)
   hideBanner()

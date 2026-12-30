@@ -25,6 +25,8 @@ function cleanDateChip(src) {
   el.setAttribute('data-date', iso)
   const rm = validRemind(src.getAttribute('data-remind'), iso)
   if (rm) el.setAttribute('data-remind', rm)
+  const dyn = src.getAttribute('data-dyn')
+  if (dyn === 'today' || dyn === 'now') el.setAttribute('data-dyn', dyn) // 템플릿의 움직이는 날짜(template-dyn-dates.js)
   el.textContent = fmtDate(iso)
   return el
 }
@@ -43,10 +45,19 @@ const remindAt = (iso, rm) => new Date(isoToDate(iso.includes('T') ? iso : iso +
 const remindText = (iso, rm) => ((iso.includes('T') ? REMIND_TIME : REMIND_DAY).find(([k]) => k === rm) || ['', ''])[1]
 /** 날짜 칩을 지금 날짜 기준으로 꾸민다(상대 표기, 알림 표시, 편집 모드에서는 한 덩어리). 날이 바뀌면 다시 부른다. */
 function decorateDates(root, edit = S.mode === 'edit') {
-  const now = new Date()
+  const now = new Date(), inTpl = !!root.querySelector('time[data-dyn]') && inTemplatePage(curPage()) // 움직이는 날짜는 템플릿 안에서만(밖으로 옮긴 것은 그 날짜)
   for (const t of root.querySelectorAll('time[data-date]')) {
     const iso = validDateAttr(t.getAttribute('data-date'))
     if (!iso) continue
+    const dyn = inTpl && DYN_DATES.includes(t.getAttribute('data-dyn')) ? t.getAttribute('data-dyn') : null // 템플릿의 오늘 · 지금: 복제할 때 그 날로 바뀐다
+    t.classList.toggle('dyn', !!dyn)
+    if (dyn) {
+      if (t.textContent !== DYN_DATE_NAMES[dyn]) t.textContent = DYN_DATE_NAMES[dyn]
+      t.classList.add('date-chip'); t.classList.remove('remind', 'due')
+      if (t.title !== DYN_DATE_HINTS[dyn]) t.title = DYN_DATE_HINTS[dyn]
+      if (edit && t.contentEditable !== 'false') t.contentEditable = 'false'
+      continue
+    }
     const label = dateLabel(iso, now)
     if (t.textContent !== label) t.textContent = label
     const rm = validRemind(t.getAttribute('data-remind'), iso)
@@ -60,39 +71,61 @@ function decorateDates(root, edit = S.mode === 'edit') {
 }
 /** '@' 뒤에 친 글자 → 날짜. 2026-12-25 · 2026.12.25 · 2026년 12월 25일 · 12/25 · 12월 25일 · 오늘/내일/어제/모레,
  *  영어 today/tomorrow/yesterday · Dec 25 · December 25 · Dec 25, 2026, 중국어 今天/明天/昨天/后天/前天 · 12月25日 · 2026年12月25日,
- *  일본어 今日/明日/昨日/明後日/一昨日(가나 きょう/あした/あす/きのう/あさって/おととい도) · 12月25日
- *  — 화면 언어와 상관없이 모두 알아듣는다. 뒤에 " 15:00"을 붙일 수 있다. */
-// [한국어, 날 수, 영어, 중국어, 일본어(띄어 쓴 여러 낱말)]
-const DAY_WORDS = [['오늘', 0, 'today', '今天', '今日 きょう'], ['내일', 1, 'tomorrow', '明天', '明日 あした あす'], ['어제', -1, 'yesterday', '昨天', '昨日 きのう'], // i18n-ignore — 입력을 알아듣는 낱말
-  ['모레', 2, '', '后天', '明後日 あさって'], ['그저께', -2, '', '前天', '一昨日 おととい']] // i18n-ignore — 입력을 알아듣는 낱말
+ *  일본어 今日/明日/昨日/明後日/一昨日(가나 きょう/あした/あす/きのう/あさって/おととい도) · 12月25日,
+ *  아랍어 اليوم/غدًا/أمس/بعد غد/أول أمس · 25 ديسمبر, 히브리어 היום/מחר/אתמול/מחרתיים/שלשום · 25 בדצמבר,
+ *  독일어 heute/morgen/gestern/übermorgen/vorgestern · 25. Dezember · 25. Dez. 2026, 포르투갈어 hoje/amanhã/ontem/depois de amanhã/anteontem · 25 de dezembro,
+ *  루마니아어 azi/astăzi/mâine/ieri/poimâine/alaltăieri · 25 decembrie
+ *  — 화면 언어와 상관없이 모두 알아듣는다(악센트는 없어도 된다). 뒤에 " 15:00"을 붙일 수 있다.
+ *  숫자만 쓴 12/25는 달/일이고, 독일어 · 포르투갈어 · 루마니아어 화면에서는 일/달(25.12. · 25/12)이다(그렇게 읽을 수 없으면 달/일). */
+// [한국어, 날 수, 영어, 중국어, 일본어(띄어 쓴 여러 낱말), 아랍어 · 히브리어 · 독일어 · 포르투갈어 · 루마니아어('|'로 나눈 여러 낱말 — 낱말 안에 띄어쓰기가 있다. 라틴 글자는 악센트 없이)]
+const DAY_WORDS = [['오늘', 0, 'today', '今天', '今日 きょう', 'اليوم|היום|heute|hoje|azi|astazi'], ['내일', 1, 'tomorrow', '明天', '明日 あした あす', 'غدا|غدًا|מחר|morgen|amanha|maine'], // i18n-ignore — 입력을 알아듣는 낱말
+  ['어제', -1, 'yesterday', '昨天', '昨日 きのう', 'أمس|امس|البارحة|אתמול|gestern|ontem|ieri'], // i18n-ignore — 입력을 알아듣는 낱말
+  ['모레', 2, '', '后天', '明後日 あさって', 'بعد غد|بعد الغد|מחרתיים|ubermorgen|uebermorgen|depois de amanha|poimaine'], ['그저께', -2, '', '前天', '一昨日 おととい', 'أول أمس|اول امس|أول من أمس|שלשום|vorgestern|anteontem|alaltaieri']] // i18n-ignore — 입력을 알아듣는 낱말
+const dayWordsMore = (w) => (w[5] ? w[5].split('|') : [])
 /** 메뉴에 보일 이름(DAY_WORDS의 날 수 → 화면 언어) */
 const dayWordLabel = (d) => (d === 0 ? tt('오늘') : d === 1 ? tt('내일') : d === -1 ? tt('어제') : d === 2 ? tt('모레') : tt('그저께'))
 const EN_MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
 /** 영어 달 이름(앞 세 글자 이상): 'dec' · 'dec.' · 'december' → 12, 아니면 0 */
 const enMonthOf = (w) => { w = str(w).toLowerCase().replace(/\.$/, ''); return w.length >= 3 ? EN_MONTHS.findIndex((m) => m.startsWith(w)) + 1 : 0 }
+// 아랍어(표준 · 마그레브 표기) · 히브리어 달 이름. 히브리어는 앞의 ב(~에)를 떼고 찾는다 — 25 בדצמבר
+const RTL_MONTHS = [['يناير|جانفي', 'ינואר'], ['فبراير|فيفري', 'פברואר'], ['مارس', 'מרץ|מרס'], ['أبريل|ابريل|أفريل', 'אפריל'], ['مايو|ماي', 'מאי'], ['يونيو|جوان', 'יוני'], // i18n-ignore
+  ['يوليو|جويلية', 'יולי'], ['أغسطس|اغسطس|أوت', 'אוגוסט'], ['سبتمبر', 'ספטמבר'], ['أكتوبر|اكتوبر', 'אוקטובר'], ['نوفمبر', 'נובמבר'], ['ديسمبر', 'דצמבר']] // i18n-ignore
+const rtlMonthOf = (w) => { w = str(w).replace(/^ב(?=[\u05d0-\u05ea]{3})/, ''); return RTL_MONTHS.findIndex((m) => m.some((x) => x.split('|').includes(w))) + 1 }
 function parseMentionDate(s, now = new Date()) {
-  s = str(s).trim().toLowerCase()
+  s = uiFold(str(s).trim())
   let time = ''
   const tm = s.match(/\s+(\d{1,2}):(\d{2})$/)
   if (tm) { time = `T${pad2(tm[1])}:${tm[2]}`; s = s.slice(0, tm.index) }
   let day = ''
-  const word = DAY_WORDS.find(([k, , en, zh, ja]) => s === k || (en && s === en) || s === zh || ja.split(' ').includes(s))
+  const word = DAY_WORDS.find((w) => { const [k, , en, zh, ja] = w; return s === k || (en && s === en) || s === zh || ja.split(' ').includes(s) || dayWordsMore(w).includes(s) })
+  const md = (mo, d) => validDateAttr(`${now.getFullYear()}-${pad2(mo)}-${pad2(d)}`)
   let m
   if (word) day = ymd(plusDays(now, word[1]))
   else if ((m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?$/) || s.match(/^(\d{4})[년年]\s*(\d{1,2})[월月]\s*(\d{1,2})[일日号]?$/))) day = `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`
+  else if (UI_DAY_FIRST && (m = s.match(/^(\d{1,2})[-./](\d{1,2})\.?$/))) day = md(m[2], m[1]) || md(m[1], m[2]) || '' // 25.12. · 25/12
+  else if (UI_DAY_FIRST && (m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/))) day = `${m[3]}-${pad2(m[2])}-${pad2(m[1])}` // 25.12.2026
   else if ((m = s.match(/^(\d{1,2})[-./](\d{1,2})$/) || s.match(/^(\d{1,2})[월月]\s*(\d{1,2})[일日号]?$/))) day = `${now.getFullYear()}-${pad2(m[1])}-${pad2(m[2])}`
   else if ((m = s.match(/^([a-z]+\.?)\s*(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?$/)) && enMonthOf(m[1])) day = `${m[3] || now.getFullYear()}-${pad2(enMonthOf(m[1]))}-${pad2(m[2])}` // Dec 25 · December 25 · Dec 25, 2026
+  else if ((m = s.match(/^(\d{1,2})\.?\s+(?:de\s+)?([a-z]+\.?)(?:\s+(?:de\s+)?(\d{4}))?$/)) && monthOfName(m[2])) day = `${m[3] || now.getFullYear()}-${pad2(monthOfName(m[2]))}-${pad2(m[1])}` // 25. Dezember · 25 de dez. de 2026
+  else if ((m = s.match(/^(\d{1,2})\s+([\u0590-\u06ff]+)(?:\s+(\d{4}))?$/)) && rtlMonthOf(m[2])) day = `${m[3] || now.getFullYear()}-${pad2(rtlMonthOf(m[2]))}-${pad2(m[1])}` // 25 ديسمبر · 25 בדצמבר 2026
+  else if ((m = s.match(/^([\u0590-\u06ff]+)\s+(\d{1,2})(?:,?\s*(\d{4}))?$/)) && rtlMonthOf(m[1])) day = `${m[3] || now.getFullYear()}-${pad2(rtlMonthOf(m[1]))}-${pad2(m[2])}` // ديسمبر 25
   return day ? validDateAttr(day + time) : null
 }
 /** 멘션(@) 메뉴의 날짜 항목. 날짜를 치는 중(@2026-1… · @Dec …)이면 메뉴가 닫히지 않게 안내 항목을 둔다. */
 function mentionDateItems(q, ctx) {
-  const ql = q.trim().toLowerCase(), now = new Date()
+  const ql = uiFold(q.trim()), now = new Date()
   const item = (label, iso) => ({ date: true, label, icon: '📅', hint: fmtDate(iso), action: () => insertDateChip(ctx, iso) })
+  // 템플릿 안: 오늘 위에 "오늘 — 복제하는 날짜"(움직이는 날짜, template-dyn-dates.js). 고정된 오늘은 그 아래
   const exact = ql && parseMentionDate(ql, now)
-  if (exact) return [item(dateLabel(exact, now), exact)]
-  const out = DAY_WORDS.filter(([k, d, en, zh, ja]) => (ql ? k.includes(ql) || (en && en.startsWith(ql)) || zh.includes(ql) || ja.split(' ').some((w) => w.startsWith(ql)) : Math.abs(d) <= 1)).map(([, d]) => item(dayWordLabel(d), ymd(plusDays(now, d))))
+  const [tk, , ten, tzh, tja] = DAY_WORDS[0], todayWord = !ql || tk.startsWith(ql) || ten.startsWith(ql) || tzh.startsWith(ql) || tja.split(' ').some((w) => w.startsWith(ql)) || dayWordsMore(DAY_WORDS[0]).some((w) => w.startsWith(ql))
+    || DYN_DATE_NAMES.today.toLowerCase().startsWith(ql) || exact === ymd(now) // 화면 언어의 "오늘"(hoy · aujourd'hui …)도
+  const dyn = todayWord && inTemplatePage(curPage()) ? [{ date: true, dyn: 'today', label: DYN_DATE_NAMES.today, icon: '📅', hint: DYN_DATE_HINTS.today, action: () => insertDateChip(ctx, ymd(now), 'today') }] : []
+  if (exact) return [...dyn, item(dateLabel(exact, now), exact)]
+  const out = [...dyn, ...DAY_WORDS.filter((w) => { const [k, d, en, zh, ja] = w; return ql ? k.includes(ql) || (en && en.startsWith(ql)) || zh.includes(ql) || ja.split(' ').some((x) => x.startsWith(ql)) || dayWordsMore(w).some((x) => x.startsWith(ql)) : Math.abs(d) <= 1 }).map(([, d]) => item(dayWordLabel(d), ymd(plusDays(now, d))))]
   const typingEn = /^[a-z]{3,}\.?(\s[\d,: ]*)?$/.test(ql) && !!enMonthOf(ql.match(/^[a-z]+/)[0])
-  if (!out.length && (/^\d[\d\-./년월일年月日号 :]*$/.test(ql) || typingEn)) out.push({ date: true, label: tt('날짜 입력 중…'), icon: '📅', hint: tt('예: 2026-12-25 · 12/25 · 12월 25일 · 내일 15:00'), action: () => {} })
+  const dm = ql.match(/^\d{1,2}\.?\s+(?:de\s+)?([a-z]*)\.?(?:\s+(?:de?\s*)?[\d: ]*)?$/), typingDM = !!dm && (!dm[1] || 'de'.startsWith(dm[1]) || uiMonthsOf(dm[1]).length > 0) // 25. Dez… · 25 de dez…
+  const typingRtl = /^\d{1,2}\s+[\u0590-\u06ff]*[\d ]*$/.test(ql) || /^[\u0590-\u06ff]{2,}\s*[\d, ]*$/.test(ql) // 25 دي… · 25 בדצ… · ديسمبر 2…
+  if (!out.length && (/^\d[\d\-./년월일年月日号 :]*$/.test(ql) || typingEn || typingDM || typingRtl)) out.push({ date: true, label: tt('날짜 입력 중…'), icon: '📅', hint: tt('예: 2026-12-25 · 12/25 · 12월 25일 · 내일 15:00'), action: () => {} })
   return out
 }
 function dateChipClick(e) {
@@ -115,7 +148,7 @@ function openDateChipPop(chip) {
   const apply = (iso, rm, typed = false) => {
     if (!cur() || !validDateAttr(iso)) return closePop()
     rm = rm ? validRemind(rm, iso) || '0' : null
-    domEdit(el, () => { chip.setAttribute('data-date', iso); if (rm) chip.setAttribute('data-remind', rm); else chip.removeAttribute('data-remind') })
+    domEdit(el, () => { chip.setAttribute('data-date', iso); chip.removeAttribute('data-dyn'); if (rm) chip.setAttribute('data-remind', rm); else chip.removeAttribute('data-remind') }) // 날짜를 고르면 움직이는 날짜는 풀린다
     decorateDates(el)
     const hd = typed && pop && pop.el.querySelector('.cur-date')
     if (hd) hd.replaceWith(curDate(iso)); else rebuildPop()
@@ -146,13 +179,20 @@ function openDateChipPop(chip) {
       if (dtTyped(e)) dtTypedEdit(ti, () => apply(v, rm, true)); else apply(v, rm)
     })
     const canNotify = 'Notification' in window && Notification.permission === 'default'
+    const dyn = chip.getAttribute('data-dyn')
+    if (DYN_DATES.includes(dyn) && inTemplatePage(curPage())) return h('div', { class: 'dpop' }, // 템플릿의 오늘(template-dyn-dates.js): 날짜를 고르면 고정된 날짜로
+      h('div', { class: 'cur-date' }, DYN_DATE_NAMES[dyn], h('small', null, ' — ' + DYN_DATE_HINTS[dyn])),
+      h('div', { class: 'dc-head' }, popBtn('‹', () => nav(-1), 'x'), h('span', null, fmtYM(view.getFullYear(), view.getMonth() + 1)), popBtn('›', () => nav(1), 'x')),
+      grid,
+      h('div', { class: 'acts' },
+        popBtn(tt('🗑 삭제'), () => { closePop(); if (cur()) { domEdit(el, () => chip.remove()); if (el.isContentEditable) el.focus({ preventScroll: true }) } }, 'danger')))
     return h('div', { class: 'dpop' },
       curDate(iso),
       h('div', { class: 'dc-head' }, popBtn('‹', () => nav(-1), 'x'), h('span', null, fmtYM(view.getFullYear(), view.getMonth() + 1)), popBtn('›', () => nav(1), 'x')),
       grid,
       h('label', { class: 'row' }, ck, ' ' + tt('시간 포함'), ti),
       h('label', { class: 'row' }, h('span', { class: 'lb' }, ico(tt('🔔 알림'))),
-        popSel([['', tt('없음')], ...(time ? REMIND_TIME : REMIND_DAY)], rm || '', (v) => apply(cur() || iso, v || null))),
+        popSel([['', tt('없음')], ...(time ? REMIND_TIME : REMIND_DAY)], rm || '', (v) => { apply(cur() || iso, v || null); if (v) window.offidiaMobile?.reminders?.ask() })),
       rm && canNotify ? popBtn(tt('브라우저 알림도 받기…'), () => { Promise.resolve(Notification.requestPermission()).then(() => { rebuildPop(); checkReminders() }, () => {}) }, 'wide') : null,
       h('div', { class: 'acts' },
         popBtn(tt('오늘로'), () => { view = null; apply(withTime(today), rm) }),
@@ -171,12 +211,12 @@ function openDateChipPop(chip) {
 
 // 알림: 문서의 모든 날짜 칩을 훑어 기한이 된 것을 앱 안 배너 · 사이드바(🔔 알림, 페이지 옆 점) · (권한이 있으면) 브라우저 알림으로 알린다.
 const RM = { all: [], due: [], sig: '', timer: 0, tick: 0 }
-const remindSeenKey = () => 'offidia:remind-seen:' + S.doc.docId
+const remindSeenKey = (doc = S.doc) => 'offidia:remind-seen:' + doc.docId
 /** [{ key, pageId, blockId, iso, rm, at, text }] — 시간순 */
-function collectReminders() {
+function collectReminders(doc = S.doc) {
   const out = [], dup = new Set() // 동기화 블록의 사본처럼 같은 글·같은 날짜는 한 번만
-  const tplEd = tplEditIds()
-  for (const p of S.doc.pages) if (!p.tpl && !tplEd.has(p.id)) for (const b of p.blocks || []) for (const html of blockHtmls(b)) { // 글 · 캡션 · 표의 칸
+  const tplEd = doc === S.doc ? tplEditIds() : new Set(doc.pages.filter((p) => p.tplEdit).map((p) => p.id))
+  for (const p of doc.pages) if (!p.tpl && !tplEd.has(p.id)) for (const b of p.blocks || []) for (const html of blockHtmls(b)) { // 글 · 캡션 · 표의 칸
     if (typeof html !== 'string' || !html.includes('data-remind')) continue
     const d = INERT.createElement('div')
     d.innerHTML = html
@@ -190,6 +230,16 @@ function collectReminders() {
     }
   }
   return out.sort((a, b) => a.at - b.at)
+}
+/** Android 앱의 알림(mobile/viewer.js → OffidiaReminders.java)에 건넬 목록: 확인한 것과 30일 넘게 지난 것은 뺀다.
+ *  when · before: 기준 시각(기기의 벽시계)과 몇 분 앞서 알릴지 — 시간대가 바뀌면 기기가 다시 계산한다. 날짜 이름(오늘 · 내일)은 울리는 날 기준 */
+function remindList(doc = S.doc) {
+  const now = Date.now(), seen = lsGet(remindSeenKey(doc), {}) || {}
+  const titles = new Map(doc.pages.map((p) => [p.id, p.title]))
+  return collectReminders(doc).filter((r) => seen[r.key] !== 'a' && now - r.at < 30 * 864e5).map((r) => ({
+    key: r.key, page: r.pageId, block: r.blockId, when: r.iso.includes('T') ? r.iso : r.iso + 'T09:00', before: REMIND_MIN[r.rm],
+    title: `🔔 ${dateLabel(r.iso, new Date(r.at))} · ` + (titles.get(r.pageId) || tt('제목 없음')), text: r.text,
+  }))
 }
 /** 기한이 된 알림을 다시 계산하고 화면(배너 · 사이드바 · 칩 색)에 반영한다. 확인한 알림과 30일 넘게 지난 알림은 빼 둔다. */
 function checkReminders() {
@@ -211,6 +261,7 @@ function checkReminders() {
   const alive = new Set(RM.all.map((r) => r.key))
   for (const k of Object.keys(seen)) if (!alive.has(k)) { delete seen[k]; changed = true }
   if (changed) lsSet(remindSeenKey(), Object.keys(seen).length ? seen : null)
+  window.offidiaMobile?.reminders?.changed()
   const sig = RM.due.map((r) => r.key).join(',') + '#' + RM.all.length + '#' + RM.all.filter((r) => r.at > now).length + '#' + ymd(new Date())
   if (ui.page) decorateDates(ui.page)
   if (sig === RM.sig) return
@@ -282,7 +333,7 @@ function initInputExtras() {
   checkReminders()
 }
 /** 고른 날짜를 글자가 아니라 날짜 칩(<time data-date>)으로 넣는다. iso: 'YYYY-MM-DD' 또는 'YYYY-MM-DDTHH:MM' */
-function insertDateChip(ctx, iso) {
+function insertDateChip(ctx, iso, dyn = null) {
   const el = ctx.el
   if (!document.contains(el) || !validDateAttr(iso) || pageLocked()) return
   const end = Math.max(caretOffset(el), ctx.start + ctx.len)
@@ -291,6 +342,7 @@ function insertDateChip(ctx, iso) {
     r.deleteContents()
     const chip = document.createElement('time')
     chip.setAttribute('data-date', iso)
+    if (dyn) chip.setAttribute('data-dyn', dyn) // 템플릿의 오늘(template-dyn-dates.js)
     chip.textContent = fmtDate(iso)
     const sp = document.createTextNode(' ') // 칩 뒤에 캐럿이 설 자리
     r.insertNode(sp)

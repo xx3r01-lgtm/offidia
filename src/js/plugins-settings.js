@@ -34,9 +34,11 @@ function stPlugins(repaint) {
         kw: 'safe mode plugins off', ctl: stSwitch(!plgSafe(), (on) => { plgSetSafe(!on); repaint() }, { label: tt('플러그인 실행'), disabled: plgSafeUrl }) },
     ] },
     { name: tt('만들기'), rows: [
+      !app && { key: 'plg-ai', name: tt('AI로 만들기'), desc: tt('원하는 블록 · 보기 · 페이지를 AI 채팅에 설명하면 만들어 줍니다. 설치하기 전에 권한과 코드를 보여 줍니다.'), kw: 'ai custom block build',
+        ctl: stBtn(tt('AI에게 설명하기'), () => plgAiStart()) },
       { key: 'plg-docs', name: tt('플러그인 만들기'), desc: tt('플러그인 API와 예제는 안내 문서에 있습니다. 코딩 에이전트에게 안내 문서를 주고 만들게 할 수도 있습니다.'),
         kw: 'develop api sdk', ctl: stLink(tt('안내 문서'), PLG_DOCS) },
-    ] },
+    ].filter(Boolean) },
   ].filter(Boolean)
 }
 /** 돌고 있는 플러그인이 단 것: 명령 2 · 블록 1 … */
@@ -44,7 +46,7 @@ function plgProvides(host) {
   if (!host || !host.ready) return ''
   const kinds = Object.values(host.blocks)
   const n = [[host.cmds.length, tt('명령')], [kinds.filter((d) => !d.page).length, tt('블록')], [kinds.filter((d) => d.page).length, tt('페이지 종류')],
-    [Object.keys(host.views).length, tt('데이터베이스 보기')], [host.panels.length, tt('패널')], [host.formulas.length, tt('수식 함수')], [host.tools.length, tt('AI 도구')]]
+    [Object.keys(host.views).length, tt('데이터베이스 보기')], [host.panels.length, tt('패널')], [host.status.length, tt('상태 표시줄 항목')], [host.formulas.length, tt('수식 함수')], [host.tools.length, tt('AI 도구')]]
   return n.filter(([k]) => k).map(([k, what]) => what + ' ' + k).join(' · ')
 }
 function stPluginRow(rec, repaint, canChange) {

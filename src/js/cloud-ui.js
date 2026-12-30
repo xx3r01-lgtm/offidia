@@ -50,7 +50,7 @@ async function cloudConnectFlow(link = null, signal = null, choose = false) {
   // 저장 대상이 이 HTML 파일에서 클라우드로 바뀌었다: 이 파일에는 더 이상 저장되지 않는다는 것까지 알린다(cloudLocalNote).
   // 이 파일에도 함께 저장하면 그렇게 알린다
   if (window.offidiaMobile) toast(tt('{target}에 연결했습니다. 편집 내용이 실시간으로 저장됩니다', { target: handleLabel(hd) }), 4000)
-  else if (MIRROR.handle) toast(tt('{target}에 연결했습니다. 편집 내용이 클라우드와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
+  else if (mirrorOk()) toast(tt('{target}에 연결했습니다. 편집 내용이 클라우드와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
   else toast(tt('{target}에 연결했습니다. 이제 편집 내용은 이 HTML 파일이 아니라 클라우드에 저장됩니다', { target: handleLabel(hd) }), 6000)
   return true
 }
@@ -62,7 +62,7 @@ async function cloudOtherConnect(other) {
   if (!ok || !mirrorRemote()) return ok
   const hd = F.handle
   await mirrorApplyAsk()
-  if (F.handle === hd && MIRROR.handle) toast(tt('{target}에 연결했습니다. 편집 내용이 서버와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
+  if (F.handle === hd && mirrorOk()) toast(tt('{target}에 연결했습니다. 편집 내용이 서버와 이 HTML 파일에 함께 저장됩니다', { target: handleLabel(hd) }), 6000)
   return ok
 }
 
@@ -189,7 +189,7 @@ async function cloudLogin(id) {
   const P = CLOUD[id], app = cloudApp(id)
   let t
   try { t = P.login === 'device' ? await cloudDeviceLogin(id, app) : await cloudCodeLogin(id, app) } catch (e) {
-    if (e && e.name === 'AppKeyError') { if (toastEl && !toastEl.hidden) moHide(toastEl); return { appKey: cloudErrMsg(e) } } // “준비하는 중…”을 걷고 연결 화면에서 알린다
+    if (e && e.name === 'AppKeyError') return { appKey: cloudErrMsg(e) } // 연결 화면에서 알린다
     toast(cloudErrMsg(e), 5000); return false
   }
   if (!t) return false
@@ -219,15 +219,16 @@ async function cloudCodeLogin(id, app) {
       onOpen: () => input.focus() })
     if (code == null) return null
     if (!code) { err = tt('코드를 붙여넣으세요'); continue }
-    toast(tt('{service}에 로그인하는 중…', { service: P.name }))
-    try { return await P.authFinish(app, st, code) } catch (e) { err = cloudErrMsg(e) }
+    const job = busyJob(tt('{service}에 로그인하는 중…', { service: P.name })) // 상단 바의 상태 표시(sync-progress.js)
+    try { return await P.authFinish(app, st, code) } catch (e) { err = cloudErrMsg(e) } finally { job.stop() }
   }
 }
 /** Google: 기기 코드를 보여 주고, 사용자가 google.com/device에서 허용할 때까지 묻는다. 허용하면 창이 저절로 닫힌다 */
 async function cloudDeviceLogin(id, app) {
   const P = CLOUD[id]
-  toast(tt('{service} 로그인을 준비하는 중…', { service: P.name }))
-  const st = await P.deviceStart(app)
+  const job = busyJob(tt('{service} 로그인을 준비하는 중…', { service: P.name })) // 상단 바의 상태 표시(sync-progress.js)
+  let st
+  try { st = await P.deviceStart(app) } finally { job.stop() }
   let result = null, fail = null, stop = false, close = null
   const wait = h('p', { class: 'cl-wait', role: 'status' }, tt('허용을 기다리는 중…'))
   const body = h('div', { class: 'x-form cl-login' },
@@ -285,7 +286,7 @@ async function cloudChooseFile(id) {
   if (!pick) return null
   if (pick.id) return cloudHandle(id, files.find((f) => f.id === pick.id))
   const fname = fileSafe(pick.name.replace(/\.html?$/i, '')) + '.html'
-  // 알림이 아니라 위쪽 띠에 올리는 중과 올린 비율 · 남은 시간을 보인다(sync-progress.js). 올리기는 멈출 수 없어 [중단]이 없다
+  // 알림이 아니라 위쪽 띠에 올리는 중을, 상단 바의 상태 표시에 올린 비율 · 남은 시간을 보인다(sync-progress.js). 올리기는 멈출 수 없어 [중단]이 없다
   const at = { p: id, name: fname }, bar = (size, prog) => cloudBusyBar(at, 'write', size, prog)
   bar(0)
   let size = 0
@@ -337,20 +338,21 @@ function cloudAskBar(link) {
     h('button', { class: 'primary', onclick: () => { void cloudResume(true, auto.checked ? { setAuto: true } : {}) } }, tt('연결'))])
 }
 let cloudBusyTarget = '' // 띠가 잇고 있는 곳: 상태 표시의 "동기화 중…" 뒤에 보인다(sync-file.js의 syncingNow)
+let cloudBusyProg = null // 띠의 단계가 받거나 올리는 동안의 진행: 상태 표시가 "동기화 중… 20% · 약 8초 남음"과 막대로 보인다
 /** 잇는 동안: 무엇을 하는지와 [중단]. 단계만 바뀌면 글만 고친다 */
 // step: 'stat' 파일 정보 확인 · 'read' 내려받기 · 'write' 새 파일로 올리기(연결 대화상자 — cloudChooseFile)
-// prog: 받거나 올리는 동안의 진행(sync-progress.js의 loadTracker · saveTracker). 비율의 막대와 '20% · 약 8초 남음'을 [중단] 앞에 보인다(progressBand).
+// prog: 받거나 올리는 동안의 진행(sync-progress.js의 loadTracker · saveTracker). 띠에는 그리지 않고 상단 바의 상태 표시에만 보인다(syncingNow).
 // stop: [중단]이 할 일. 없으면 다시 잇기(cloudResume)를 멈추고, [연결 끊고 편집]도 둔다. 있으면(연결 대화상자에서 고른 파일) [중단]만.
 //   올리기는 멈출 수 없어 단추를 두지 않는다. 올린 뒤 받을 때는 띠를 새로 그려 [중단]을 단다(cloudChooseFile이 올린 띠를 걷는다)
 function cloudBusyBar(link, step, size, prog, stop = null) {
   const what = step === 'read' ? (size ? tt('최신 내용 내려받기 · {size}', { size: cloudSize(size) }) : tt('최신 내용 내려받기'))
     : step === 'write' ? (size ? tt('새 파일로 올리기 · {size}', { size: cloudSize(size) }) : tt('새 파일로 올리기', null, 'step')) : tt('파일 정보 확인')
-  const fresh = bannerKind() !== 'cloud-busy', write = step === 'write'
+  const write = step === 'write'
   cloudBusyTarget = cloudTarget(link)
-  progressBand('cloud-busy', () => ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), what, step === 'read' || write ? prog : null,
-    write ? tt('새 파일로 올리기', null, 'step') : tt('최신 내용 내려받기'),
+  cloudBusyProg = (step === 'read' || write) && prog ? prog : null
+  stepBand('cloud-busy', () => ttParts('{target}에 연결하는 중…', { target: h('b', null, cloudTarget(link)) }), what,
     () => (write ? [] : [h('button', { class: 'cl-bar-stop', onclick: stop || (() => cloudStop()) }, svgIcon('x'), tt('중단')), !stop && cloudLocalEditButton()].filter(Boolean)))
-  if (fresh) renderStatus() // 상태 표시도 "동기화 중…"으로
+  renderStatus() // 상태 표시: "동기화 중…"과 받거나 올린 비율 · 남은 시간 · 막대
 }
 /** 묻지 않고 잇다가 못 이었다: 이유와 [다시 시도](로그인이 필요하면 [로그인…]). 다시 시도는 물어 가며 잇는다 */
 function cloudFailBar(link, msg, login = false) {
@@ -382,6 +384,13 @@ function cloudMenuItem() {
 function cloudCopyMenuItems() {
   if (!F.handle || !F.handle.cloud || window.offidiaMobile) return []
   return [...mirrorMenuItems(), { label: tt('사본 다운로드'), icon: 'save', hint: tt('지금 내용이 담긴 새 HTML 파일'), action: downloadCopy }]
+}
+/** 로컬 파일이나 이 페이지를 내준 서버에 이어져 있을 때: 연결을 먼저 끊지 않고 바로 클라우드(WebDAV 주소)로 옮긴다.
+ *  취소하면 지금 연결이 그대로 남는다(새 연결이 될 때 adopt가 바꾼다). 이 HTML 파일에 저장해 왔으면 대화상자의 함께 저장이 켜진 채 열린다(cloudMirrorRow) */
+function cloudFromFileMenuItem() {
+  const hd = F.handle
+  if (!hd || hd.cloud || hd.davTarget || window.offidiaMobile) return null
+  return { label: tt('클라우드에 연결…'), icon: 'cloud', hint: 'Dropbox · Google Drive · WebDAV', action: () => void cloudConnectFlow(null, null, true) }
 }
 /** 이어 둔 클라우드 파일이 있을 때: 열 때 묻지 않고 바로 잇기(스위치) */
 function cloudAutoMenuItem() {

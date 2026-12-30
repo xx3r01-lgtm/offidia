@@ -2,13 +2,13 @@
 .eq{padding:14px 8px;border-radius:6px;text-align:center;overflow-x:auto;overflow-y:hidden;font-size:1.15em;min-height:24px}
 .editing .eq{cursor:pointer}
 .editing .eq:hover{background:var(--hover)}
-.eq.empty{color:var(--faint);background:var(--callout);font-size:14px;text-align:left;padding:12px 14px}
+.eq.empty{color:var(--faint);background:var(--callout);font-size:14px;text-align:start;padding:12px 14px}
 .imath{border-radius:3px;padding:0 1px}
 .editing .imath{cursor:pointer}
 .editing .imath:hover{background:var(--hover)}
 .imath.empty{color:var(--faint);background:var(--callout)}
 .tex-err{color:var(--danger)}
-.texpop{position:fixed;z-index:56;background:var(--bg);box-shadow:var(--shadow);border-radius:8px;padding:8px;width:min(420px,calc(100vw - 16px));display:flex;flex-direction:column;gap:6px}
+.texpop{position:fixed;z-index:56;background:var(--bg);box-shadow:var(--shadow);border-radius:8px;padding:8px;width:min(420px,calc(100vw - 16px),calc(var(--vvw,100vw) - 16px));max-height:calc(var(--vvh,100vh) - 16px);overflow:auto;display:flex;flex-direction:column;gap:6px}
 .texpop textarea{font:13px/1.5 var(--mono);color:var(--fg);background:var(--side);border:1px solid var(--line);border-radius:5px;padding:6px 8px;outline:none;resize:vertical;width:100%;min-height:34px}
 .texpop textarea:focus{border-color:var(--accent)}
 .tex-row{display:flex;align-items:center;gap:8px}

@@ -1,6 +1,6 @@
 // ---- 목차 · 이동 경로 ----------------------------------------------------------------
 function tocEntries(list = curPage().blocks) {
-  return list.filter((b) => isHeading(b.type)).map((b) => ({ id: b.id, level: +b.type[1], text: htmlToText(b.html).trim() })).filter((e) => e.text)
+  return list.filter((b) => isHeading(b.type)).map((b) => ({ id: b.id, level: +b.type[1], text: htmlToText(b.html).trim(), dir: blockTextDir(b) })).filter((e) => e.text)
 }
 defineBlock('toc', {
   live: true,
@@ -9,11 +9,11 @@ defineBlock('toc', {
     const list = tocEntries(), top = Math.min(3, ...list.map((e) => e.level))
     el.dataset.sig = JSON.stringify(list)
     el.append(h('nav', { class: 'body toc', 'data-norubber': '', 'aria-label': tt('목차') }, list.length
-      ? list.map((e) => h('a', { class: 'toc-i', href: '#', style: `--lv:${e.level - top}`, onclick: (ev) => { ev.preventDefault(); scrollToBlock(e.id) } }, e.text))
+      ? list.map((e) => h('a', { class: 'toc-i', href: '#', dir: e.dir, style: `--lv:${e.level - top}`, onclick: (ev) => { ev.preventDefault(); scrollToBlock(e.id) } }, e.text))
       : h('div', { class: 'toc-empty' }, tt('제목 블록을 추가하면 여기에 목차가 생깁니다'))))
   },
   md(b, pad, list) { const es = tocEntries(list), top = Math.min(3, ...es.map((e) => e.level)); return es.length ? es.map((e) => '  '.repeat(e.level - top) + '- ' + e.text).join('\n') : null },
-  html(b, list) { return tocEntries(list).map((e) => `<p>${'&nbsp;'.repeat((e.level - 1) * 4)}${escapeHtml(e.text)}</p>`).join('') },
+  html(b, list) { return tocEntries(list).map((e) => `<p${e.dir === 'rtl' ? ' dir="rtl"' : ''}>${'&nbsp;'.repeat((e.level - 1) * 4)}${escapeHtml(e.text)}</p>`).join('') },
   slash: [{ t: 'toc', label: tt('목차'), hint: tt('이 페이지의 제목들로 가는 링크'), icon: '☰', kw: 'toc table of contents outline 목차 차례 개요', make: () => [newBlock('toc'), newBlock('p')] }],
 })
 const crumbTrail = (p = curPage()) => [...ancestors(p), p]

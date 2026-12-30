@@ -23,7 +23,7 @@ function tableView(dbp, view, rows, edit) {
     const tr = h('div', { class: 'db-tr', dataset: { row: r.id } },
       edit ? h('div', { class: 'db-gut db-rh', title: tt('끌어서 옮기기\n클릭해서 메뉴 열기'), onpointerdown: (e) => onRowHandle(e, dbp.id, view.id, r.id, tr) }, '⋮⋮') : h('div', { class: 'db-gut' }))
     for (const p of props) {
-      const td = h('div', { class: 'db-td' + (p.type === 'title' ? ' title' : '') + (edit && editableProp(p) ? ' ed' : '') + (view.wrapCols?.includes(p.id) ? ' wrapped' : '') + ' t-' + p.type, style: `width:${colW(view, p)}px` }, renderValue(r, p), copyValueBtn(r, p))
+      const td = h('div', { class: 'db-td' + (p.type === 'title' ? ' title' : '') + (edit && editableProp(p) ? ' ed' : '') + (view.wrapCols?.includes(p.id) ? ' wrapped' : '') + ' t-' + p.type, style: `width:${colW(view, p)}px` }, renderValue(r, p, { view }), copyValueBtn(r, p))
       if (p.type === 'title') td.append(h('button', { class: 'db-open', title: tt('페이지로 열기'), onclick: (e) => { e.stopPropagation(); openRow(r.id, e.currentTarget) } }, tt('열기')))
       bindValueCell(td, dbp.id, r.id, p.id)
       tr.append(td)
@@ -81,7 +81,8 @@ function startResize(e, dbId, viewId, propId, th) {
   const cells = root.querySelectorAll(`:is(.db-th, .db-td, .db-tf)[data-prop="${CSS.escape(propId)}"]`)
   const orig = Array.from(cells, (c) => c.style.width)
   let w = w0
-  const move = (ev) => { w = Math.max(60, Math.min(800, w0 + ev.clientX - x0)); for (const c of cells) c.style.width = w + 'px' }
+  const rtl = isRtlEl(root) // 오른쪽에서 왼쪽 화면: 열의 끝 쪽 경계는 왼쪽
+  const move = (ev) => { w = Math.max(60, Math.min(800, w0 + (rtl ? x0 - ev.clientX : ev.clientX - x0))); for (const c of cells) c.style.width = w + 'px' }
   const up = () => {
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up)
     document.body.classList.remove('db-resizing')

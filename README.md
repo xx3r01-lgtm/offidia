@@ -12,7 +12,8 @@ Your notes, the viewer and the editor travel together. Open the file in a browse
 no server, no install, no account, no subscription.
 
 <a href="https://cr545l.github.io/offidia/"><img src="docs/media/try-in-browser.svg" height="56" alt="Try it in your browser"></a>&nbsp;&nbsp;
-<a href="https://github.com/cr545l/offidia/releases/latest/download/offidia.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/download-dark.svg"><img src="docs/media/download.svg" height="56" alt="Download offidia.html (latest release)"></picture></a>
+<a href="https://github.com/cr545l/offidia/releases/latest/download/offidia.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/download-dark.svg"><img src="docs/media/download.svg" height="56" alt="Download offidia.html (latest release)"></picture></a>&nbsp;&nbsp;
+<a href="https://play.google.com/store/apps/details?id=tc.wo.limdh.offidia"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/android-dark.svg"><img src="docs/media/android.svg" height="56" alt="Get the Android app on Google Play"></picture></a>
 
 [![Latest release](https://img.shields.io/github/v/release/cr545l/offidia?label=release&color=2383e2)](https://github.com/cr545l/offidia/releases/latest)
 ![One file](https://img.shields.io/badge/app-one%20HTML%20file-555)
@@ -28,8 +29,10 @@ no server, no install, no account, no subscription.
 </div>
 
 > [!NOTE]
-> The interface comes in English, Korean, Simplified Chinese, Japanese, Spanish and French. It follows your browser's language; to switch, open
-> **Settings** (the gear at the bottom of the sidebar, or **Ctrl+,**) and choose **Language** under **Preferences**.
+> The interface comes in English, Korean, Simplified Chinese, Japanese, Spanish, French,
+> German, Brazilian Portuguese, Romanian, Arabic and Hebrew. Arabic and Hebrew mirror
+> the whole interface from right to left. It follows your browser's language; to switch, open
+> **Settings** (the gear at the bottom of the sidebar, or **Ctrl+,**) and choose **Language** under **This browser** › **General**.
 
 ## Why offidia
 
@@ -56,6 +59,11 @@ a line: `#`, `-`, `1.`, `[]`, `>`, `>>` (toggle), ` ``` ` and `---`. Inside a li
 formatting toolbar: bold, italic, underline, strike, code, highlight, link, comment, math and colors.
 Callouts can hold other blocks, and page titles take formatting, inline math and mentions. A link opens with one
 click even while you edit; hover it to copy, change or remove it, or type a page name in the link box to link a page.
+
+Right-to-left text works in any interface language. Each block takes its direction from its first letter, so an Arabic
+or Hebrew paragraph lines up on the right, with its bullet, checkbox, toggle and indentation on the right too. To set a
+block's direction yourself, use **Text direction** in the block menu (⋮⋮); turn on **Always show direction controls** in
+**Settings** to see it on every block. Code blocks always run left to right.
 
 The top bar shows **● Saved · offidia.html**: the edit has already been written to the file.
 
@@ -122,6 +130,11 @@ search and sorting, and brings hidden sections back. **Tasks** gathers the to-do
 check them off, edit them or add new ones in one place. Database views unfold under their database in the page tree.
 With the sidebar folded, move the mouse to the left edge to peek at it, which also works while you drag a block or page.
 
+The **right sidebar** (the button at the end of the top bar, or Ctrl+Alt+B) keeps the page's table of contents, its
+backlinks and the tree of all tags beside the page. Rename, merge or remove a tag everywhere from its ⋯ menu. Plugin
+panels open there too. In **Settings › Style › Status position** you can move the save status to a bar at the
+bottom of the window, which also counts words.
+
 ![Tagging Weekly Sync team/meetings, clicking the tag to search it and widening the search to #team, which also finds Launch Plan, then checking off a to-do in Tasks and seeing it under Completed](docs/media/tags.gif)
 
 ### Make it yours
@@ -130,6 +143,11 @@ Covers (colors, gradients, your own images) with adjustable position, emoji, lin
 text color) or image icons, serif or monospace fonts, small text, full width, page lock, and light or dark themes
 (**Ctrl+Shift+L**). **Settings** (**Ctrl+,**) also holds the language, the date format of your region and the first
 day of the week.
+
+Fonts come in two kinds. Under **Settings** › **This document** › **General** › **Fonts**, add font files (woff2, woff, ttf or otf) to the
+document. They are stored inside the HTML file, so the text looks the same on every computer. Pick an added font for one
+page under **•••** › **Style**, or make it the document's default. Under **Settings** › **Style** › **Fonts**, set
+the interface, text and code fonts from fonts installed on your computer. These apply in this browser only.
 
 ![Adding a gradient cover to a page, then switching the theme to dark in Settings and opening the Launch Plan database](docs/media/look.gif)
 
@@ -188,12 +206,54 @@ undo history, so **Ctrl+Z** takes it back.
 
 The chat starts with the current page; add other pages with `@`. Attach images with the paperclip button, or paste
 or drop them into the chat; the AI can also look at the images in your pages (screenshots, diagrams, scanned text)
-when a question needs them. It uses your own OpenAI, Anthropic (Claude) or OpenRouter API key, or a local model
-server such as Ollama or LM Studio (Settings › **AI** › **AI provider**). The key, the chat history and attached
+when a question needs them. It uses your own OpenAI, Anthropic (Claude), or OpenRouter API key, any other
+[OpenAI-compatible service](#use-another-openai-compatible-service), a local model server such as Ollama or LM Studio, or an
+[OpenCode](https://opencode.ai) server (Settings › **AI** › **AI provider**). The key, the chat history and attached
 images stay in your browser and are never written into the file. A local server keeps everything on your computer
 and works offline; allow the page in its CORS setting (Ollama: `OLLAMA_ORIGINS=*`, LM Studio: **Enable CORS**) and
 give the model a context length of 32k tokens or more. To use images with a local server, pick a model that reads
 images (a vision model).
+
+#### Use another OpenAI-compatible service
+
+Any service or gateway with an OpenAI-compatible Chat Completions API works without a change to Offidia:
+
+1. Open Settings › **AI** and press **Add provider**.
+2. Enter a name, the server address (the base URL, such as `https://api.example.com/v1`) and your API key.
+3. Press **Test connection** to get the model list, then choose a model. If the service has no list, type the model name.
+4. Press **Check now** under the model. It sends one short request, which checks the key and whether the model can use tools.
+
+You can add as many as you like and switch between them in the chat's model menu. The service must allow calls from a
+browser (CORS), including from a page opened as a file (origin `null`). Your chats and page content are sent to the address
+you enter, so add only services you trust. The key stays in your browser, like the other keys.
+
+#### Use OpenCode
+
+To chat through OpenCode with the models you have connected there, start its server and enter the address and password
+under **OpenCode**:
+
+```bash
+OPENCODE_PASSWORD=<password> opencode serve --port 4096 --cors null
+```
+
+`--cors null` is for a page opened as a file; for a hosted page use its origin (such as `--cors https://example.com`),
+and leave the option out for a page on `localhost`. Each question runs in a temporary OpenCode session that can use
+Offidia's tools and the MCP servers and skills set up in OpenCode, and is deleted afterwards. OpenCode runs the MCP tools,
+and an approval card in Offidia asks before each call unless you allow them all for that chat. A skill asks the first time
+it loads in a chat. A tool or skill saved as always allowed in OpenCode is blocked here, because OpenCode would use it
+without asking.
+
+The AI can also run shell commands, search files and reach the web on the computer where OpenCode runs. Each call shows a
+card with the full command. To skip the card for things you use often, list them under **OpenCode** › **Shell and file
+allowlist**, one per line: a command such as `slackcli search` covers anything that starts the same way, and a folder such
+as `~/notes` covers reading and searching the files in it. Chained commands, pipes, redirection, `..` and symbolic links
+always ask. The list starts empty, stays in your browser and only applies to OpenCode; the other providers have no shell
+or file tools. OpenCode's built-in read and edit tools stay off, because turning them on would also turn on tools from
+OpenCode plugins that run without asking; the AI reads and edits files with shell commands instead. The same section shows
+the MCP servers and skills OpenCode has, with their status; change them in OpenCode. **Refresh** also asks OpenCode to try
+again to connect servers that failed. OpenCode adds the instructions of the folder it runs in (such as `AGENTS.md`), so start it in an empty
+folder if you do not want them. Tested with OpenCode 2.6.7; attaching the tools relies on an API that OpenCode marks as
+experimental.
 
 To use tools from an MCP server (Streamable HTTP), open Settings › **MCP** (or the chat's model menu › **MCP servers…**),
 add a server with its URL and an optional Bearer token, test the connection and pick the tools to enable. Changes are
@@ -204,6 +264,16 @@ Addresses and tokens stay in the browser and are never written into the file.
 
 ![Asking the AI chat to summarize Weekly Sync and move its action items to Launch Plan: it reads both pages, asks before adding a summary callout and three rows, and the new tasks appear in the Launch Plan table](docs/media/ai-chat.gif)
 
+### Meeting notes from a recording
+
+Type `/meeting` to add a meeting notes block, then record with the microphone or upload an audio file. The audio is
+transcribed while you record; when you stop, your AI provider writes a summary with decisions and action items as
+ordinary blocks, using the notes you typed under the block. Transcription uses your OpenAI key, a Groq key or your own
+server with an OpenAI-compatible `/audio/transcriptions` endpoint (Settings › **Speech recognition**).
+Recordings stay in your browser until they are transcribed, so a closed tab or a failed request can be resumed from
+the block. Only the microphone is recorded: other people in a video call are heard only through your speakers.
+Speakers are not told apart, and recording is not available in the Android app yet (uploading a file is).
+
 ### Let other tools edit the file
 
 Because the document is JSON inside the file, anything that can write a file can update your notes.
@@ -212,14 +282,22 @@ document block: first it adds a task, then it marks two tasks done. The open edi
 second, reloads the change and says **Loaded changes from the file**.
 If both sides changed, it asks which version to keep.
 
+This also works while you save to a cloud with **Also save to this HTML file** on: the change loads on screen and
+goes on to the cloud. A change made while offidia was closed is picked up when you open the file and reconnect.
+
 ![A script adds a "Write the README" task and completes two others by editing the file; the board updates without a page refresh](docs/media/agent.gif)
 
 ### Extend it with plugins
 
 A plugin can add commands with shortcuts and toolbar buttons, slash items, custom blocks and whole page types,
-database views, sidebar panels, formula functions, tools for the AI chat, settings and styles. Install one from
+database views, right sidebar panels, status bar items, formula functions, tools for the AI chat, settings and styles. Install one from
 Settings › **Plugins**: **Browse…** a plugin list, or **Install…** from a file or an address (a GitHub repository
 address works as it is). A link that ends in `?plugin=<address>` offers to install that plugin.
+
+Custom blocks connect to your data the way Notion's do: you pick the database and which property fills each slot, and the
+block reads and changes only that. They also work as modules in the layout of database pages. No code needed: choose
+**Build with AI**, describe the block, review its permissions and code, and it is in your document.
+See [docs/plugins.md](docs/plugins.md#connected-data).
 
 ![Browsing the example plugin list in Settings › Plugins, reviewing what Mini chart can do before installing it, then adding a mini chart block with /mini and switching it from bars to a donut](docs/media/plugins.gif)
 
@@ -273,7 +351,13 @@ The plugin API is in [docs/plugins.md](docs/plugins.md); example plugins are in
 
 Firefox and Safari do not have the File System Access API, so they cannot write back into the file.
 Edit as usual and press **Ctrl+S** to download an updated copy; until then, unsaved changes are kept in the browser.
+Changes that are not in the file yet, images included, stay in the browser as a draft, and offidia offers to restore them the next time you open the file.
+To skip that question, turn on **Settings** › **General** › **Automatically restore changes**. offidia still asks when the file
+has changed in the meantime, when it is linked to a cloud file, or when older drafts are left over.
+A draft is a safety net, not a save: clearing the browser's site data or using a private window removes it.
 If you open the file from a WebDAV server instead, any browser saves straight back to the server (see **WebDAV server saving** above).
+
+Brave ships with that API turned off. Enable `brave://flags/#file-system-access-api` and restart Brave to save into the file as in Chrome.
 
 To keep separate notebooks, copy the file, or choose **New document…** in the document menu for a blank one.
 Each file carries its own document.
@@ -282,6 +366,24 @@ Each file carries its own document.
 > **Keeping your notebook in Google Drive?** Drive does not preview HTML files. Install
 > [Drive HTML Viewer](https://chromewebstore.google.com/detail/drive-html-viewer/ekibjoidfdomfnaifepmdnjloapjmknl)
 > for Chrome and `offidia.html` opens rendered right in Drive, so you can use your notes without downloading the file first.
+
+### On Android
+
+Install offidia from [Google Play](https://play.google.com/store/apps/details?id=tc.wo.limdh.offidia). For a device without Google Play, each release also carries the app as `offidia.apk` ([download the latest](https://github.com/cr545l/offidia/releases/latest/download/offidia.apk)).
+
+<p align="center">
+  <img src="docs/media/mobile-light.png" alt="offidia on an Android phone in the light theme: the Getting started page, the Tasks board and the page tree in the sidebar" width="900"><br>
+  <img src="docs/media/mobile-dark.png" alt="offidia on an Android phone in the dark theme: the Getting started page, the Tasks board and the page tree in the sidebar" width="900">
+</p>
+
+The Android app bundles the editor and keeps your documents on the device, so your notebook works offline.
+Keep several documents in the app's library, open an `offidia.html` or JSON file from Android's file picker,
+or connect a document to a WebDAV server to sync it automatically. Reminders set on dates in your notes
+arrive as native Android notifications, even while the app is closed; tapping one opens its document, page
+and block. The app asks for notification permission the first time you set a reminder, and **Settings** ›
+**General** › **Notifications** turns them on or off. By default reminders can be a few minutes late; allow
+**Alarms & reminders** in Android settings to get them on time. A document you only opened from Dropbox or
+Google Drive, without a copy on the device, has no notifications.
 
 ## Updating
 
@@ -299,6 +401,11 @@ Click it to read the release notes, then press **Apply** to update the file in p
 - If the page was opened from a WebDAV server and is connected to it, the new version is written back to the same
   address on the server and the page reloads.
 - Otherwise Firefox and Safari, which cannot write files, offer only the new copy. Replace your old file with it.
+
+In the Android app, the badge leads to a new app instead, since the editor is part of the app and your documents stay on
+the device. If the app came from Google Play, **Update** runs Google Play's in-app update, and the badge appears only once
+Google Play has the new version. Otherwise **Download APK** opens the release's `offidia.apk` in the browser; open the
+download to install it. Android installs an APK over the app only when both are signed with the same key.
 
 offidia asks GitHub for the latest release a few seconds after it opens, at most once every 12 hours,
 and remembers the answer, so the badge also shows offline. You can turn this off in Settings ›
@@ -318,6 +425,7 @@ Press **Ctrl+Shift+/** in the app for the full list, or see Settings › **Keybo
 | Back / forward | Ctrl+[ / Ctrl+] |
 | Go to the parent page | Ctrl+Shift+U |
 | Show or hide the sidebar | Ctrl+\ |
+| Show or hide the right sidebar | Ctrl+Alt+B |
 | Light / dark theme | Ctrl+Shift+L |
 | Save now | Ctrl+S |
 | Settings | Ctrl+, |
@@ -356,8 +464,9 @@ Press **Ctrl+Shift+/** in the app for the full list, or see Settings › **Keybo
   (`{ "props", "views" }`); its child pages are the rows, with their values in `props`.
 - Blocks look like `{ "type": "p", "html": "…" }`, `{ "type": "code", "text": "…", "lang": "js" }` or
   `{ "type": "equation", "tex": "…" }`. Nesting uses `indent`.
-- The comment at the top of `offidia.html` documents every field: blocks, mentions, dates, comments,
-  databases, trash, templates and history.
+- The comment at the top of `offidia.html` starts with a guide for editing the file directly (what to change, what to
+  leave alone, how to save, with a script example), then documents every field: blocks, mentions, dates, comments,
+  databases, trash, templates and history. An agent that opens the file finds the rules there.
 
 ### `window.offidia`
 
@@ -392,10 +501,12 @@ tools/
   icons.mjs     regenerates the bundled Lucide icons (the UI subset, and with tags.json the full page-icon set)
   twemoji.mjs   regenerates the bundled Twemoji images for the emoji the app uses
   i18n.mjs      checks the translation dictionaries for missing or unused strings (--sync rewrites them)
-  release.mjs   publishes a GitHub release (the Publish command)
+  release.mjs   publishes a GitHub release (the Publish command), with offidia.html and the Android app
+  android-apk.mjs  builds the signed Android release APK (offidia.apk) that release.mjs attaches, and the Google Play bundle (.aab), which stays on your PC
   release-notes.mjs  release notes: from commit subjects, or written by OpenAI in GitHub Actions
 docs/
   plugins.md    the plugin API
+CONTRIBUTING.md  what to know before opening a pull request, such as when a new AI provider is accepted
 mobile/         the Android app (Capacitor) that bundles the editor; see mobile/README.md
 ```
 

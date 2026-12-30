@@ -8,26 +8,27 @@
 //   알린다(ready, 그 뒤로 바뀌면 reg). 명령 · 수식 · AI 도구는 이 틀에서 돈다.
 // · block — 플러그인 블록마다(blocks.define · pages.define의 render). 높이는 내용을 따른다.
 // · view — 데이터베이스의 플러그인 보기마다(views.define). 그 데이터베이스의 행을 받는다.
-// · panel — 사이드바에서 연 패널(panels.add). 오른쪽 칸에 뜬다(plugins-ui.js).
+// · panel — 오른쪽 사이드바에서 연 패널(panels.add). 그 탭이 보이는 동안만 산다(plugins-ui.js · right-side.js).
 // 블록 · 보기 틀은 목록을 다시 그려도 살아남는다(block-media.js의 keepNode — moveBefore로 옮긴다). 요청(call)은 plugins-api.js가 권한을 보고 처리한다.
 // 플러그인 블록(문서 JSON): { type: 'plugin', plugin: 플러그인 id, kind: 블록 종류, data: JSON, snap?: { text, html }, full?: true(페이지 종류) }
+//   bind?: 데이터 연결(plugins-data.js) · height?: 사용자가 끌어서 정한 높이(없으면 내용을 따른다)
 //   snap은 플러그인이 ctx.update(data, snap)로 남긴 마지막 모습이다. 플러그인이 없거나 멈춘 곳(다른 브라우저 · 내보내기)은 이것을 보인다.
 const PLR = {
-  hosts: new Map(), // 플러그인 id → 주 틀 { rec, frame, port, ready, subs, cmds, slash, blocks, views, panels, formulas, tools, settings, waits }
+  hosts: new Map(), // 플러그인 id → 주 틀 { rec, frame, port, ready, subs, cmds, slash, blocks, views, panels, status, formulas, tools, settings, waits }
   views: new Set(), // 보이는 틀 { key, type: 'block'|'view'|'panel', rec, frame, port, sig, subs, … }
   byKey: new Map(), // keepNode 열쇠 → 보이는 틀
   pending: new Map(), // keepNode 열쇠 → 마지막으로 그릴 때의 값(블록 id · 보기 데이터)
   errors: new Map(), // 플러그인 id → 멈춘 까닭(글)
+  logs: new Map(), // 플러그인 id → 최근 실행 오류의 글(AI가 만든 블록을 고칠 때 읽는다 — plugins-ai.js)
   cssBad: new Map(), // 플러그인 id → 받아들이지 않은 스타일의 까닭
   box: null, // 주 틀을 두는 숨은 상자
   syncQueued: false,
   themeObs: null,
   seq: 0,
-  runs: new Map(), // 실행 번호(또는 'p:'+플러그인 id = 명령 밖의 진행) → { id, cmd, label, btn(도는 상단 단추), anchor(알림 자리), progress, shown, force }
-  busyMsg: '', // 지금 떠 있는 진행 알림의 글
-  busyTick: 0,
+  runs: new Map(), // 실행 번호(또는 'p:'+플러그인 id = 명령 밖의 진행) → { id, cmd, label, btn(도는 상단 단추), anchor(결과 알림 자리), progress, shown }
+  busy: null, // 상단 바에 올린 진행(sync-progress.js의 busyJob) — 돌고 있는 명령의 글
 }
-const PLG_FRAME_H = { min: 24, max: 4000, first: 44, view: 240 }
+const PLG_FRAME_H = { min: 24, max: 10000, first: 44, view: 240 }
 
 // ---- 틀 ----
 /** 앱 화면의 색 · 글꼴 변수: 틀 안의 플러그인이 같은 모양으로 그리게 */
@@ -100,7 +101,7 @@ function plgSync() {
   }
 }
 function plgStartHost(rec) {
-  const host = { rec, frame: null, port: null, ready: false, subs: new Set(), cmds: [], slash: [], blocks: {}, views: {}, panels: [], formulas: [], tools: [], settings: [], waits: new Map() }
+  const host = { rec, frame: null, port: null, ready: false, subs: new Set(), cmds: [], slash: [], blocks: {}, views: {}, panels: [], status: [], formulas: [], tools: [], settings: [], waits: new Map() }
   host.frame = plgFrame(rec, 'main', (m, port) => { host.port = port; plgOnMain(host, m, port) }, (why) => plgStop(rec.id, why))
   PLR.hosts.set(rec.id, host)
   plgBox().append(host.frame)
@@ -200,6 +201,9 @@ function plgSettingsOf(list) {
     return o
   })
 }
+/** 상태 표시줄 항목(statusBar.add): 글만 받는다. command는 누르면 실행할 이 플러그인의 명령 */
+const plgStatusOf = (list) => plgArr(list, 5).filter((s) => plgIdOk(s.id)).map((s) => ({ id: s.id, text: str(s.text).replace(/\s+/g, ' ').trim().slice(0, 60),
+  icon: str(s.icon).slice(0, 64), title: str(s.title).slice(0, 200), command: plgIdOk(s.command) ? s.command : '' })).filter((s) => s.text || s.icon)
 function plgReg(host, m) {
   const first = !host.ready
   host.ready = true
@@ -208,10 +212,11 @@ function plgReg(host, m) {
     toolbar: isObj(c.toolbar) ? { icon: str(c.toolbar.icon).slice(0, 64), title: str(c.toolbar.title).slice(0, 80) } : null }))
   host.slash = plgArr(m.slash, 50).filter((s) => plgIdOk(s.id))
   host.blocks = {}
-  if (isObj(m.blocks)) for (const [k, d] of Object.entries(m.blocks).slice(0, 50)) if (plgIdOk(k) && isObj(d)) host.blocks[k] = { name: str(d.name).slice(0, 80) || k, icon: str(d.icon).slice(0, 64), data: d.data, page: !!d.page }
+  if (isObj(m.blocks)) for (const [k, d] of Object.entries(m.blocks).slice(0, 50)) if (plgIdOk(k) && isObj(d)) host.blocks[k] = { name: str(d.name).slice(0, 80) || k, icon: str(d.icon).slice(0, 64), data: d.data, page: !!d.page, decl: plgDecl(d) }
   host.views = {}
-  if (isObj(m.views)) for (const [k, d] of Object.entries(m.views).slice(0, 20)) if (plgIdOk(k) && isObj(d)) host.views[k] = { name: str(d.name).slice(0, 80) || k, icon: str(d.icon).slice(0, 64) }
+  if (isObj(m.views)) for (const [k, d] of Object.entries(m.views).slice(0, 20)) if (plgIdOk(k) && isObj(d)) host.views[k] = { name: str(d.name).slice(0, 80) || k, icon: str(d.icon).slice(0, 64), decl: plgDecl(d) }
   host.panels = plgArr(m.panels, 10).filter((p) => plgIdOk(p.id)).map((p) => ({ id: p.id, name: str(p.name).slice(0, 80) || p.id, icon: str(p.icon).slice(0, 64) }))
+  host.status = plgStatusOf(m.status)
   const fx = plgArr(m.formulas, 50).filter((f) => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(str(f.name))).map((f) => ({ name: f.name, args: str(f.args).slice(0, 120),
     description: str(f.description).slice(0, 300), example: str(f.example).slice(0, 120) }))
   const fxChanged = JSON.stringify(fx) !== JSON.stringify(host.formulas)
@@ -221,6 +226,7 @@ function plgReg(host, m) {
   host.settings = plgSettingsOf(m.settings)
   if (fxChanged) { plgFxForget(host.rec.id); if (!first || fx.length) plgFxRefresh() }
   plgUiSync()
+  for (const v of PLR.views) if (v.rec === host.rec && v.type !== 'panel') plgViewPush(v) // 선언(데이터 소스)은 주 틀이 알린다
   if (first) plgEmitTo(host, 'settings', plgSettingsValues(host.rec, host.settings))
 }
 const plgEmitTo = (f, name, detail) => { if (f.port && f.subs.has(name)) plgPost(f.port, { t: 'event', name, detail }) }
@@ -228,6 +234,7 @@ const plgEmitTo = (f, name, detail) => { if (f.port && f.subs.has(name)) plgPost
 // ---- 주 틀의 메시지 ----
 function plgOnMain(host, m, port) {
   if (m.t === 'ready' || m.t === 'reg') { plgReg(host, m); return }
+  if (m.t === 'status') { host.status = plgStatusOf(m.items); plgStatusSync(); return } // 글이 자주 바뀌므로(타이머 등) 등록 전체를 다시 맞추지 않는다
   if (m.t === 'ran') { const run = PLR.runs.get(m.rid); if (run && run.id === host.rec.id) plgRunDone(m.rid, m); return }
   if (m.t === 'reply') { // 수식 · AI 도구의 답
     const w = host.waits.get(m.id)
@@ -250,7 +257,12 @@ function plgAsk(id, kind, name, args, ms = 30000) {
 /** 모든 틀: 요청과 오류 알림 */
 function plgCommon(src, m, port) {
   if (m.t === 'call') { void plgCall(src, m, port); return }
-  if (m.t === 'error') console.warn('[offidia] 플러그인 오류 · ' + src.rec.id + ':', str(m.message).slice(0, 2000))
+  if (m.t === 'error') {
+    const log = PLR.logs.get(src.rec.id) || []
+    log.push(str(m.message).slice(0, 600))
+    PLR.logs.set(src.rec.id, log.slice(-10))
+    console.warn('[offidia] 플러그인 오류 · ' + src.rec.id + ':', str(m.message).slice(0, 2000))
+  }
 }
 async function plgCall(src, m, port) {
   let res
@@ -293,19 +305,19 @@ function plgRunCommand(id, cmd, anchor = null) {
 }
 
 // ---- 실행 중 표시: 명령 · 슬래시가 끝날 때까지 ----
-// 단추는 곧바로 돌고, 0.6초가 넘으면 끝날 때까지 진행 알림이 떠 있다(글은 ui.progress로 바꾼다). 던진 오류는 알림으로 보인다.
-// 다른 알림(ui.toast 등)이 떠 있으면 그것을 덮지 않고, 사라진 뒤에 진행 알림이 다시 뜬다.
-const PLG_BUSY = { button: 120, toast: 600, tick: 400, free: 120000, cap: 600000 }
+// 단추는 곧바로 돌고, 0.6초가 넘으면 끝날 때까지 상단 바의 상태 표시에 진행 글이 보인다(글은 ui.progress로 바꾼다 — 다른 진행과 같은 자리,
+// sync-progress.js의 busyJob). 결과(ui.toast)와 던진 오류는 실행한 자리 밑의 알림으로 보인다.
+const PLG_BUSY = { button: 120, show: 600, free: 120000, cap: 600000 }
 const plgRunOf = (id) => { let run = null; for (const r of PLR.runs.values()) if (r.id === id && !r.free) run = r; return run }
 const plgBusyBtn = (btn, on) => { if (!btn) return; btn.classList.toggle('busy', on); if (on) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy') }
 function plgRunStart(id, msg, o) {
   const host = PLR.hosts.get(id)
   if (!host || !host.port) { toast(tt('플러그인이 아직 준비되지 않았습니다'), 2800, { anchor: o.anchor }); return }
   if (o.btn) for (const r of PLR.runs.values()) if (r.id === id && r.cmd === o.cmd && r.btn) return // 아직 도는 단추를 또 눌렀다
-  const rid = ++PLR.seq, run = { id, cmd: o.cmd || '', label: o.label || '', btn: o.btn || null, anchor: o.anchor || null, progress: '', shown: false, force: false }
+  const rid = ++PLR.seq, run = { id, cmd: o.cmd || '', label: o.label || '', btn: o.btn || null, anchor: o.anchor || null, progress: '', shown: false }
   PLR.runs.set(rid, run)
   setTimeout(() => { if (PLR.runs.get(rid) === run) plgBusyBtn(run.btn, true) }, PLG_BUSY.button)
-  setTimeout(() => { if (PLR.runs.get(rid) === run) { run.shown = true; plgBusyRender() } }, PLG_BUSY.toast)
+  setTimeout(() => { if (PLR.runs.get(rid) === run) { run.shown = true; plgBusyRender() } }, PLG_BUSY.show)
   setTimeout(() => { if (PLR.runs.get(rid) === run) plgRunDone(rid) }, PLG_BUSY.cap) // 끝을 알리지 않는 명령: 10분 뒤에는 표시를 걷는다
   plgPost(host.port, { ...msg, rid })
 }
@@ -321,29 +333,23 @@ function plgRunDone(rid, m) {
   }
 }
 function plgRunsEnd(id) { for (const [rid, r] of [...PLR.runs]) if (r.id === id) plgRunDone(rid) }
-/** 가장 늦게 시작해 0.6초를 넘긴 실행의 진행 알림을 띄우거나, 남은 것이 없으면 걷는다 */
+/** 가장 늦게 시작해 0.6초를 넘긴 실행의 진행 글을 상단 바에 올리거나, 남은 것이 없으면 걷는다 */
 function plgBusyRender() {
   let run = null
   for (const r of PLR.runs.values()) if (r.shown) run = r
-  const el = toastEl, on = !!(el && !el.hidden && !el.classList.contains('mo-leaving'))
-  const mine = on && el.classList.contains('toast-busy') && el.textContent === PLR.busyMsg
-  if (!run) { if (mine) hideToast(); PLR.busyMsg = ''; clearInterval(PLR.busyTick); PLR.busyTick = 0; return }
-  if (!PLR.busyTick) PLR.busyTick = setInterval(plgBusyRender, PLG_BUSY.tick)
+  if (!run) { if (PLR.busy) { PLR.busy.stop(); PLR.busy = null } return }
   const rec = plgById(run.id), msg = (rec ? rec.manifest.name : run.id) + ': ' + (run.progress || run.label + '…')
-  if (on && !mine && !run.force) return
-  run.force = false
-  if (mine && msg === PLR.busyMsg) return
-  PLR.busyMsg = msg
-  toast(msg, 600000, { busy: true, anchor: run.anchor })
+  if (PLR.busy) PLR.busy.say(msg)
+  else PLR.busy = busyJob(msg)
 }
 /** ui.progress(글): 지금 도는 명령의 진행 글(빈 글이면 기본 글로). 명령 밖(블록 · 패널의 단추 등)에서는 ui.progress()로 걷거나 2분 뒤 걷힌다 */
 function plgProgress(id, text) {
   const run = plgRunOf(id)
-  if (run) { run.progress = text; run.shown = true; run.force = true; plgBusyRender(); return }
+  if (run) { run.progress = text; run.shown = true; plgBusyRender(); return }
   const key = 'p:' + id, old = PLR.runs.get(key)
   if (old) clearTimeout(old.timer)
   if (!text) { if (old) plgRunDone(key); return }
-  const free = { id, cmd: '', label: '', btn: null, anchor: null, progress: text, shown: true, force: true, free: true }
+  const free = { id, cmd: '', label: '', btn: null, anchor: null, progress: text, shown: true, free: true }
   free.timer = setTimeout(() => { if (PLR.runs.get(key) === free) plgRunDone(key) }, PLG_BUSY.free)
   PLR.runs.delete(key); PLR.runs.set(key, free)
   plgBusyRender()
@@ -367,7 +373,7 @@ function plgSlashSync() {
       if (kind && !def) continue
       const label = str(it.label).slice(0, 80) || str(it.id)
       const item = { t: 'plg:' + rec.id + ':' + str(it.id), plugin: rec.id, label, hint: str(it.hint).slice(0, 120) || (label === rec.manifest.name ? '' : rec.manifest.name),
-        icon: plgIcon(it.icon || (def && def.icon)), kw: str(it.keywords) + ' ' + rec.manifest.name + ' plugin' }
+        icon: plgIcon(it.icon || (def && def.icon)), kw: str(it.keywords) + ' ' + rec.manifest.name + ' plugin' + (kind ? ' custom block 커스텀 블록' : '') } // i18n-ignore
       if (def && def.page) item.run = (b, el) => { commit(() => syncEditable(el), { render: false }); plgNewPluginPage(rec.id, kind, { from: b, data: it.data }) }
       else if (kind) item.make = () => newBlock('plugin', { plugin: rec.id, kind, data: cloneJson(it.data != null ? it.data : def.data != null ? def.data : {}), snap: { text: str(def.name) || kind } })
       else item.run = (b, el) => {
@@ -379,7 +385,7 @@ function plgSlashSync() {
     for (const [kind, def] of Object.entries(host.blocks)) {
       if (!def.page || host.slash.some((s) => str(s.block) === kind)) continue
       MORE_SLASH.push({ t: 'plg:' + rec.id + ':page:' + kind, plugin: rec.id, label: tt('{name} 페이지', { name: def.name }), hint: rec.manifest.name,
-        icon: plgIcon(def.icon), kw: def.name + ' page ' + rec.manifest.name + ' plugin',
+        icon: plgIcon(def.icon), kw: def.name + ' page ' + rec.manifest.name + ' plugin custom page 커스텀 페이지', // i18n-ignore
         run: (b, el) => { commit(() => syncEditable(el), { render: false }); plgNewPluginPage(rec.id, kind, { from: b }) } })
     }
   }
@@ -406,7 +412,12 @@ function plgNewPluginPage(id, kind, { from = null, data } = {}) {
 
 // ---- 보이는 틀(블록 · 보기 · 패널) ----
 const plgViewEdit = (p) => S.mode === 'edit' && !!p && !pageLocked(p)
-const plgViewSig = (b, p) => JSON.stringify([b.kind, b.data === undefined ? null : b.data, plgViewEdit(p), !!b.full])
+/** 블록 틀(레이아웃 모듈 포함)에 보낼 것. 블록이 없어졌으면 null */
+function plgBlockMsg(v) {
+  const p = pageById(v.pageId), b = plgNodeAt(plgRefOf(v))
+  if (!p || !b) return null
+  return { t: 'render', ctx: 'block', kind: b.kind, data: b.data === undefined ? null : b.data, edit: plgViewEdit(p), page: !!b.full, module: !!v.mod, fixed: Number(b.height) || 0, blockId: v.blockId, pageId: p.id, ...plgLinked(v) }
+}
 /** 블록이 든 페이지(지금 페이지가 아니라 미리 보기 창 등에 그려질 수도 있다) */
 function plgPageOfBlock(id) {
   const cur = curPage()
@@ -435,7 +446,7 @@ function plgOnView(v, m, port) {
     return
   }
   if (m.t === 'height') {
-    if (v.type === 'panel') return
+    if (v.type === 'panel' || v.fixed) return
     const n = Math.max(PLG_FRAME_H.min, Math.min(PLG_FRAME_H.max, Math.ceil(Number(m.h) || 0)))
     if (n && v.frame.style.height !== n + 'px') v.frame.style.height = n + 'px'
     return
@@ -448,18 +459,21 @@ function plgViewPush(v) {
   if (!v.port) return
   let msg
   if (v.type === 'block') {
-    const p = pageById(v.pageId), b = p && p.blocks.find((x) => x.id === v.blockId)
-    if (!b) return
-    msg = { t: 'render', ctx: 'block', kind: b.kind, data: b.data === undefined ? null : b.data, edit: plgViewEdit(p), page: !!b.full, blockId: b.id, pageId: p.id }
-    const sig = plgViewSig(b, p)
+    msg = plgBlockMsg(v)
+    if (!msg) return
+    plgLinkBar(v)
+    if (msg.fixed) v.frame.style.height = msg.fixed + 'px'
+    v.fixed = msg.fixed // 풀리면 틀이 내용의 높이를 다시 알린다
+    const sig = JSON.stringify(msg)
     if (sig === v.sig) return
     v.sig = sig
   } else if (v.type === 'view') {
     if (!v.payload) return
-    const sig = JSON.stringify(v.payload)
+    plgLinkBar(v)
+    msg = { t: 'render', ctx: 'view', ...v.payload, ...plgLinked(v) }
+    const sig = JSON.stringify(msg)
     if (sig === v.sig) return
     v.sig = sig
-    msg = { t: 'render', ctx: 'view', ...v.payload }
   } else {
     msg = { t: 'render', ctx: 'panel', id: v.panelId, pageId: S.pageId, mode: S.mode }
     const sig = 'panel:' + v.panelId // 한 번만 그린다: 페이지 · 모드가 바뀌면 page · mode 사건으로 알린다
@@ -496,7 +510,8 @@ function plgRenderBlock(b, el) {
   el.append(body)
   if (state === 'run') {
     const pg = plgPageOfBlock(b.id)
-    body.append(plgKeep('plg:' + b.id + ':' + rec.sha, rec, 'block', { blockId: b.id, pageId: pg ? pg.id : S.pageId }))
+    body.append(h('div', { class: 'plg-link-slot' }), plgKeep('plg:' + b.id + ':' + rec.sha, rec, 'block', { blockId: b.id, pageId: pg ? pg.id : S.pageId }))
+    if (!b.full && plgViewEdit(pg) && pg.id === S.pageId) body.append(h('div', { class: 'md-resize', title: tt('끌어서 높이 조절'), onmousedown: (e) => { const f = body.querySelector(':scope > .plg-frame'); if (f) startMediaResize(e, b.id, f) } }))
     return
   }
   const snap = isObj(b.snap) ? b.snap : null, shot = h('div', { class: 'plg-snap' })
@@ -506,7 +521,7 @@ function plgRenderBlock(b, el) {
 }
 
 defineBlock('plugin', {
-  fields: ['plugin', 'kind', 'data', 'snap', 'full'],
+  fields: ['plugin', 'kind', 'data', 'snap', 'full', 'bind', 'height'],
   init(b) { b.plugin = ''; b.kind = ''; b.data = {} },
   normalize(b, out) {
     out.plugin = PLG_ID_RE.test(str(b.plugin)) ? str(b.plugin) : ''
@@ -517,8 +532,11 @@ defineBlock('plugin', {
     const snap = plgSnap(b.snap)
     if (snap) out.snap = snap; else delete out.snap
     if (b.full) out.full = true; else delete out.full
+    plgBindNorm(b, out)
+    if (Number(b.height) > 0) out.height = clampHeight(Number(b.height)); else delete out.height
   },
   render(b, el) { plgRenderBlock(b, el) },
+  menu: (b) => plgBlockMenu(b),
   plain: (b) => (isObj(b.snap) && (b.snap.text || htmlToText(b.snap.html || ''))) || '',
   md: (b) => (isObj(b.snap) && (b.snap.text || htmlToText(b.snap.html || ''))) || null,
   html: (b) => (isObj(b.snap) && (b.snap.html || (b.snap.text ? '<p>' + escapeHtml(b.snap.text) + '</p>' : ''))) || '',
@@ -529,9 +547,9 @@ function plgSdk() {
   'use strict'
   const B = window.__plg, MAIN = window.__plgMain
   delete window.__plg; delete window.__plgMain
-  let port = null, seq = 0, cur = null, drawn = '', regTimer = 0, booted = false
+  let port = null, seq = 0, cur = null, drawn = '', regTimer = 0, stTimer = 0, booted = false
   const waits = new Map(), outbox = [], loads = [], unloads = [], listeners = new Map()
-  const regs = { cmds: new Map(), slash: new Map(), blocks: new Map(), views: new Map(), panels: new Map(), formulas: new Map(), tools: new Map(), settings: [] }
+  const regs = { cmds: new Map(), slash: new Map(), blocks: new Map(), views: new Map(), panels: new Map(), status: new Map(), formulas: new Map(), tools: new Map(), settings: [] }
   const send = (m) => { if (port) port.postMessage(m); else outbox.push(m) }
   const fail = (e) => send({ t: 'error', message: String((e && e.stack) || e).slice(0, 2000) })
   const json = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v))
@@ -556,12 +574,14 @@ function plgSdk() {
     for (const k of Object.keys(t.vars)) st.setProperty(k, t.vars[k])
   }
   const root = document.getElementById('root')
+  const statusOut = () => [...regs.status].map(([id, s]) => ({ id, ...s }))
   const payload = () => ({
     subs: [...listeners.keys()].filter((k) => listeners.get(k).length),
     cmds: [...regs.cmds].map(([id, c]) => ({ id, name: c.name, hotkey: c.hotkey, toolbar: c.toolbar })),
     slash: [...regs.slash].map(([id, s]) => ({ id, label: s.label, hint: s.hint, icon: s.icon, keywords: s.keywords, block: s.block, data: s.data })),
-    blocks: Object.fromEntries([...regs.blocks].map(([k, d]) => [k, { name: d.name, icon: d.icon, data: d.data, page: d.page }])),
-    views: Object.fromEntries([...regs.views].map(([k, d]) => [k, { name: d.name, icon: d.icon }])),
+    blocks: Object.fromEntries([...regs.blocks].map(([k, d]) => [k, { name: d.name, icon: d.icon, data: d.data, page: d.page, dataSources: d.dataSources, pages: d.pages }])),
+    views: Object.fromEntries([...regs.views].map(([k, d]) => [k, { name: d.name, icon: d.icon, dataSources: d.dataSources, pages: d.pages }])),
+    status: statusOut(),
     panels: [...regs.panels].map(([id, p]) => ({ id, name: p.name, icon: p.icon })),
     formulas: [...regs.formulas].map(([name, f]) => ({ name, args: f.args, description: f.description, example: f.example })),
     tools: [...regs.tools].map(([name, t]) => ({ name, description: t.description, parameters: t.parameters })),
@@ -570,11 +590,21 @@ function plgSdk() {
   // 처음 연결된 뒤에 등록 · 해제한 것도 앱에 알린다(조금 모았다가 한 번에)
   const changed = () => { if (!booted) return; clearTimeout(regTimer); regTimer = setTimeout(() => send({ t: 'reg', ...payload() }), 20) }
   const reg = (map, key, val) => { map.set(key, val); changed(); return () => { if (map.get(key) === val) { map.delete(key); changed() } } }
+  const statusChanged = () => { if (!booted) return; clearTimeout(stTimer); stTimer = setTimeout(() => send({ t: 'status', items: statusOut() }), 20) }
+  // 연결한 데이터(ctx.sources · ctx.pages · ctx.containingPage): 값에 그것을 바꾸고 여는 함수를 붙인다
+  const each = (o, f) => Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [k, f(k, x)]))
+  const pageFns = (key, x) => ({ ...x, update: (o) => call('page.update', key, o || {}), open: () => call('page.open', key) })
+  const linked = () => ({
+    sources: each(cur.sources, (key, s) => ({ ...s, openRow: (id, mode) => call('source.openRow', key, id, mode), add: (values) => call('source.add', key, values || {}),
+      update: (id, values) => call('source.update', key, id, values || {}), remove: (id) => call('source.remove', key, id) })),
+    pages: each(cur.pages, pageFns), containingPage: cur.containingPage ? pageFns('', cur.containingPage) : null, connect: () => call('ui.connect'),
+  })
+  const linkDecl = (d) => ({ dataSources: d.dataSources ? json(d.dataSources) : null, pages: d.pages ? json(d.pages) : null })
   const ctxOf = () => {
-    if (cur.ctx === 'view') return { kind: cur.kind, dbId: cur.dbId, viewId: cur.viewId, title: cur.title, edit: cur.edit, properties: cur.properties, rows: cur.rows, theme,
+    if (cur.ctx === 'view') return { kind: cur.kind, dbId: cur.dbId, viewId: cur.viewId, title: cur.title, edit: cur.edit, properties: cur.properties, rows: cur.rows, theme, ...linked(),
       openRow: (id) => call('view.openRow', id), updateRow: (id, values) => call('doc.updateRow', id, values), addRow: (o) => call('doc.addRow', cur.dbId, o || {}) }
     if (cur.ctx === 'panel') return { id: cur.id, pageId: cur.pageId, mode: cur.mode, theme, close: () => call('ui.closePanel') }
-    return { kind: cur.kind, data: cur.data, edit: cur.edit, page: cur.page, blockId: cur.blockId, pageId: cur.pageId, theme,
+    return { kind: cur.kind, data: cur.data, edit: cur.edit, page: cur.page, module: cur.module, blockId: cur.blockId, pageId: cur.pageId, theme, ...linked(),
       update: (data, snapshot) => { cur.data = data; return call('block.update', data, snapshot) } }
   }
   const draw = () => {
@@ -585,6 +615,15 @@ function plgSdk() {
       if (drawn === name && what.update) what.update(root, ctxOf())
       else { root.textContent = ''; what.render(root, ctxOf()); drawn = name }
     } catch (e) { fail(e) }
+  }
+  // 사용자가 높이를 정한 블록: 틀 안에서 #root가 스크롤한다. 풀리면 내용의 높이를 다시 알린다
+  let fixed = 0
+  const height = () => send({ t: 'height', h: Math.ceil(document.body.getBoundingClientRect().height) })
+  const fix = (n) => {
+    if (!!n === !!fixed) return
+    fixed = n || 0
+    Object.assign(root.style, fixed ? { height: '100vh', overflow: 'auto', boxSizing: 'border-box' } : { height: '', overflow: '', boxSizing: '' })
+    if (!fixed) setTimeout(height)
   }
   const fieldTypes = ['text', 'textarea', 'number', 'toggle', 'select', 'secret']
   const api = {
@@ -628,7 +667,7 @@ function plgSdk() {
       define(kind, d) {
         idOk(kind, 'blocks.define kind')
         if (!d || typeof d !== 'object') throw new TypeError('blocks.define: give an object with render(el, ctx)')
-        return reg(regs.blocks, kind, { name: text(d.name || kind, 80), icon: text(d.icon, 64), data: d.data === undefined ? {} : json(d.data), page: !!d.page,
+        return reg(regs.blocks, kind, { name: text(d.name || kind, 80), icon: text(d.icon, 64), data: d.data === undefined ? {} : json(d.data), page: !!d.page, ...linkDecl(d),
           render: fn(d.render, 'blocks.define render'), update: typeof d.update === 'function' ? d.update : null })
       },
     }),
@@ -637,13 +676,22 @@ function plgSdk() {
       define(kind, d) {
         idOk(kind, 'views.define kind')
         if (!d || typeof d !== 'object') throw new TypeError('views.define: give an object with render(el, ctx)')
-        return reg(regs.views, kind, { name: text(d.name || kind, 80), icon: text(d.icon, 64), render: fn(d.render, 'views.define render'), update: typeof d.update === 'function' ? d.update : null })
+        return reg(regs.views, kind, { name: text(d.name || kind, 80), icon: text(d.icon, 64), ...linkDecl(d), render: fn(d.render, 'views.define render'), update: typeof d.update === 'function' ? d.update : null })
       },
     }),
     panels: Object.freeze({
       add(p) {
         const id = idOk(p && p.id, 'panels.add id')
         return reg(regs.panels, id, { name: text(p.name || id, 80), icon: text(p.icon, 64), render: fn(p.render, 'panels.add render'), update: typeof p.update === 'function' ? p.update : null })
+      },
+    }),
+    statusBar: Object.freeze({
+      add(s) { // 같은 id로 다시 부르면 그 항목의 글이 바뀐다
+        const id = idOk(s && s.id, 'statusBar.add id')
+        const val = { text: text(s.text, 60), icon: text(s.icon, 64), title: text(s.title, 200), command: s.command ? idOk(s.command, 'statusBar.add command') : '' }
+        regs.status.set(id, val)
+        statusChanged()
+        return () => { if (regs.status.get(id) === val) { regs.status.delete(id); statusChanged() } }
       },
     }),
     formulas: Object.freeze({
@@ -683,7 +731,7 @@ function plgSdk() {
       updateBlock: (pageId, blockId, patch) => call('doc.updateBlock', pageId, blockId, patch || {}), deleteBlocks: (pageId, ids) => call('doc.deleteBlocks', pageId, ids),
       updateRow: (rowId, values) => call('doc.updateRow', rowId, values || {}), addRow: (dbId, o) => call('doc.addRow', dbId, o || {}),
     }),
-    ui: Object.freeze({ toast: (t) => call('ui.toast', String(t)), progress: (t) => call('ui.progress', t == null ? '' : String(t)), openPage: (id) => call('ui.openPage', id), openPanel: (id) => call('ui.openPanel', id) }),
+    ui: Object.freeze({ toast: (t) => call('ui.toast', String(t)), progress: (t) => call('ui.progress', t == null ? '' : String(t)), openPage: (id) => call('ui.openPage', id), openPanel: (id) => call('ui.openPanel', id), openUrl: (u) => call('ui.openUrl', String(u)) }),
     storage: Object.freeze({ get: () => call('storage.get'), set: (v) => call('storage.set', v) }),
     secrets: Object.freeze({ get: (k) => call('secrets.get', k), set: (k, v) => call('secrets.set', k, v) }),
   }
@@ -699,7 +747,7 @@ function plgSdk() {
     const m = e.data || {}
     if (m.t === 'res') { const w = waits.get(m.id); if (w) { waits.delete(m.id); if (m.ok) w.resolve(m.value); else w.reject(new Error(m.error)) } return }
     if (m.t === 'theme') { setTheme(m.theme); emit('theme', theme); return }
-    if (m.t === 'render') { cur = m; draw(); return }
+    if (m.t === 'render') { cur = m; fix(m.fixed); draw(); return }
     if (m.t === 'event') { emit(m.name, m.detail); return }
     if (m.t === 'fx') { const f = regs.formulas.get(m.name); void reply(m, () => { if (!f) throw new Error('no formula ' + m.name); return f.run(...(m.args || [])) }); return }
     if (m.t === 'tool') { const t = regs.tools.get(m.name); void reply(m, () => { if (!t) throw new Error('no tool ' + m.name); return t.run(m.args || {}) }); return }
@@ -722,6 +770,6 @@ function plgSdk() {
     if (B.ctx === 'main') for (const f of loads) { try { Promise.resolve(f()).catch(fail) } catch (err) { fail(err) } }
   })
   if ((B.ctx === 'block' || B.ctx === 'view') && typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => send({ t: 'height', h: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body)
+    new ResizeObserver(() => { if (!fixed) height() }).observe(document.body)
   }
 }

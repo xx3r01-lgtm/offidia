@@ -89,7 +89,7 @@ function exportCsvAll(dbp) {
   const text = (r, p) => {
     const v = propVal(r, p), t = effType(p) // csvOf와 같은 규칙(수식·롤업은 결과 유형으로)
     if (t === 'checkbox') return v ? 'Yes' : 'No'
-    if (t === 'date') return str(v).replace('/', ' → ') // 기간은 "시작 → 끝" (가져올 때 다시 기간으로 읽는다)
+    if (t === 'date') return (p.type === 'date' && dateUnitOf(r, p) && dateUnitIso(dateUnitOf(r, p), dateRange(v).start)) || str(v).replace('/', ' → ') // 기간은 "시작 → 끝" (가져올 때 다시 기간으로 읽는다), 단위 날짜는 2027-W33 · 2027-06 · 2027-Q3 · 2026
     if (t === 'number') return v == null ? '' : String(v) + (p.type === 'rollup' && str(p.calc).startsWith('percent') ? '%' : '')
     if (t === 'files') return v.map((f) => (f.src.startsWith('asset:') ? f.name : f.src)).join(', ')
     return valText(r, p)
@@ -101,7 +101,7 @@ function exportMdBlocks(p, ctx) {
   const para = (b, html) => ({ id: b.id, type: 'p', html, ...(b.indent ? { indent: b.indent } : {}) })
   const a = (href, text) => (href ? `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>` : escapeHtml(text))
   const out = []
-  for (const b of p.blocks) {
+  for (const b of refExpand(p.blocks)) { // 끼워 넣기는 비춘 내용으로(block-refs.js) — 그 안의 링크도 아래에서 바꾼다
     const c = { ...b }
     if (c.type === 'table' && Array.isArray(c.rows)) c.rows = c.rows.map((r) => (Array.isArray(r) ? r.slice() : r))
     mapBlockHtml(c, (s) => exportRelink(s, ctx.link)) // 글·캡션·표의 칸
@@ -298,7 +298,7 @@ function exportBlocksHtml(blocks, ctx) {
       case 'column': return list(n.kids)
       case 'toc': {
         const es = tocEntries(blocks), top = Math.min(3, ...es.map((e) => e.level))
-        return (es.length ? `<nav class="table_of_contents">${es.map((e) => `<a href="#b-${escapeHtml(e.id)}" style="margin-left:${(e.level - top) * 1.4}em">${escapeHtml(e.text)}</a>`).join('')}</nav>` : '') + kids(n)
+        return (es.length ? `<nav class="table_of_contents">${es.map((e) => `<a href="#b-${escapeHtml(e.id)}"${e.dir ? ` dir="${e.dir}"` : ''} style="margin-inline-start:${(e.level - top) * 1.4}em">${escapeHtml(e.text)}</a>`).join('')}</nav>` : '') + kids(n)
       }
       case 'breadcrumb': {
         const trail = ctx.page ? crumbTrail(ctx.page) : []
@@ -351,7 +351,7 @@ function exportPageHtml(p, ctx) {
     + `<h1 class="page-title">${richTitle(p) ? exportInlineHtml(richTitle(p), ctx) : escapeHtml(p.title || tt('제목 없음'))}</h1>` // 서식 제목(page-title.js)
     + exportTagsHtml(p)
     + (props.length ? `<table class="properties"><tbody>${props.map((q) => `<tr><th>${escapeHtml(q.name)}</th><td>${exportValHtml(p, q, ctx)}</td></tr>`).join('')}</tbody></table>` : '')
-    + `</header><div class="page-body">${p.db ? exportDbHtml(p, ctx) : exportBlocksHtml(p.blocks, { ...ctx, page: p })}</div></article>`
+    + `</header><div class="page-body">${p.db ? exportDbHtml(p, ctx) : exportBlocksHtml(refExpand(p.blocks), { ...ctx, page: p })}</div></article>`
 }
 function exportHtmlDoc(title, body) {
   return `<!DOCTYPE html>\n<html lang="${UI_LANG}">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="generator" content="offidia export">\n<title>${escapeHtml(title)}</title>\n<style>\n${exportCss()}\n</style>\n</head>\n<body class="xdoc">\n${body}\n</body>\n</html>\n`

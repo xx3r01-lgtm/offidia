@@ -9,7 +9,7 @@ window.offidia = Object.freeze({
   doc: () => JSON.parse(JSON.stringify(S.doc)),
   docText: () => docText(S.doc),
   // 저장하면 쓰일 HTML 전체를 글 하나로. 큰 문서(자산 블록)도 같은 모양이지만, 글 하나의 상한(약 5억 3천만 자)을 넘으면 RangeError
-  serialize: () => docOutText(docOut(F.shell || pristineShell(), S.doc)),
+  serialize: () => docOutText(docOut(F.shell || pristineShell(), S.doc, PLG.list, null)), // 늘 평문(암호화는 파일에 쓸 때만 — doc-crypt.js)
   /** 문서 전체를 바꾼다(실행 취소 가능). docId가 없으면 지금 것을 유지한다. 실패하면 false. */
   loadDoc(json) {
     let raw = json
@@ -45,7 +45,7 @@ window.offidia = Object.freeze({
   status: () => ({ mode: S.mode, connected: !!F.handle, file: F.handle ? F.handle.name : null, cloud: F.handle && F.handle.cloud ? F.handle.cloud : null, dav: !!(F.handle && F.handle.dav), dirty: dirty(),
     conflict: F.conflict ? F.conflict.kind : null, error: F.error ? String(F.error) : null, rev: S.rev, savedRev: S.savedRev, detached: S.detached,
     // 클라우드와 함께 이 HTML 파일에도 저장(cloud-mirror.js): on 쓰는 중 · stop 켜 두었는데 멈춘 이유 · rev 이 파일에 마지막으로 쓴 화면의 rev
-    mirror: { on: !!MIRROR.handle, stop: MIRROR.stop || null, rev: MIRROR.rev },
+    mirror: { on: !!MIRROR.handle && !MIRROR.stop, stop: MIRROR.stop || null, rev: MIRROR.rev },
     // 지금 쓰는 저장의 진행(sync-progress.js): phase 'prepare' | 'send', sent · total 바이트(total 0이면 진행을 모른다)
     saving: F.prog ? { phase: F.prog.phase, sent: F.prog.sent, total: F.prog.total } : null,
     // 이은 곳에서 바뀐 내용을 내려받는 진행(같은 모양: sent는 받은 바이트)

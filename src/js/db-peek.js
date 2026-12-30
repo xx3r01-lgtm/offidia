@@ -98,14 +98,14 @@ function mountPeek() {
   P.hostTop = top
   // 뒤 페이지: DB 밖을 누르면 창을 닫는다(글은 창을 닫아야 편집할 수 있다)
   P.hostPage.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('.db')) closePeek() })
-  P.hostSc.addEventListener('scroll', () => closePop(), { passive: true })
+  P.hostSc.addEventListener('scroll', () => { if (keepFloatOnScroll()) repositionOpenFloats(); else closePop() }, { passive: true })
   P.el.addEventListener('mousedown', (e) => { if (e.target === P.el && P.mode === 'center') closePeek() })
   rz.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
     e.preventDefault()
     const x0 = e.clientX, w0 = P.el.offsetWidth, max = Math.max(360, P.split.offsetWidth - 200)
     let nw = w0
-    const move = (ev) => { nw = Math.max(360, Math.min(max, w0 + x0 - ev.clientX)); P.el.style.setProperty('--peek-w', nw + 'px') }
+    const move = (ev) => { nw = Math.max(360, Math.min(max, w0 - uiDx(ev.clientX - x0))); P.el.style.setProperty('--peek-w', nw + 'px') } // 오른쪽에서 왼쪽 화면은 미리 보기가 왼쪽
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.classList.remove('db-resizing'); lsSet(PEEK_W, Math.round(nw)) }
     document.body.classList.add('db-resizing')
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)

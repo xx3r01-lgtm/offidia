@@ -36,6 +36,25 @@ function frontMatterTags(yaml) {
   const y = yaml ? obsYaml(yaml) : null, v = isObj(y) ? (y.tags != null ? y.tags : y.tag) : null
   return tagList(Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,\s]+/) : typeof v === 'number' ? [v] : [])
 }
+/** 프런트매터의 커버: banner(옵시디언 Banners), 없으면 cover → { src, pos? }. 웹 주소 · 묶음 안의 그림([[그림]] · ![[그림]] · ![](주소) · 상대 경로)만
+ *  커버로 보고, 그 밖의 값(책 표지 종류 같은 글)은 넘긴다. banner_y(0~1)는 세로 위치. find(경로) → 묶음 안의 경로 */
+function frontMatterCover(yaml, find) {
+  const y = /^["']?(banner|cover)/im.test(yaml) ? obsYaml(yaml) : null
+  if (!isObj(y)) return null
+  const low = new Map(Object.entries(y).map(([k, v]) => [k.toLowerCase(), v]))
+  for (const key of ['banner', 'cover']) {
+    const v = [low.get(key)].flat(3)[0] // 목록이면 첫 값. 따옴표 없는 [[그림]]은 YAML에서 겹친 목록이다
+    if (typeof v !== 'string') continue
+    let u = v.trim(), m
+    if ((m = u.match(/^!?\[\[([^\]]+)\]\]$/))) u = obsTarget(m[1]).path
+    else if ((m = u.match(/^!?\[[^\]]*\]\(\s*(?:<([^>]+)>|(\S+?))(?:\s+["'].*)?\s*\)$/))) u = m[1] || m[2]
+    const src = /^(https?:\/\/|data:image\/)/i.test(u) ? u : isRelative(u) && IMG_EXT[extOf(u.replace(/[?#].*$/, ''))] ? IMPORT_IMG + encodeURIComponent(find(u)) : ''
+    if (!src) continue
+    const pos = low.get(key + '_y')
+    return { src, ...(typeof pos === 'number' && pos >= 0 && pos <= 1 ? { pos: Math.round(pos * 100) } : {}) }
+  }
+  return null
+}
 /** Markdown 파일 하나 → 노드의 제목·블록·태그. db: 부모가 데이터베이스(CSV)일 때 — 노션이 본문 앞에 적는 "속성: 값" 줄을 걷어낸다. */
 function importReadMd(nd, text, o, db) {
   const fm = frontMatter(text), md = nd.ext !== 'txt'
@@ -58,6 +77,7 @@ function importReadMd(nd, text, o, db) {
     if (k > j) lines.splice(0, k)
   }
   const find = (url) => (o.findFile && o.findFile(nd.dir, url)) || importPath(nd.dir, url)
+  if (md) nd.cover = frontMatterCover(fm.yaml, find)
   nd.blocks = mdToBlocks(lines.join('\n'), { join: md, breaks: md && !!o.obsidian,
     image: (url) => (/^(https?:|data:image\/)/i.test(url) ? url : isRelative(url) ? IMPORT_IMG + encodeURIComponent(find(url)) : ''),
     special: md ? (ls, k, op) => obsidianSpecial(ls, k, op, { nd, o }) : null })
@@ -262,6 +282,8 @@ async function importReadTree(entries, o, prog, R) {
   const isFileBlock = (b) => (b.type === 'image' || (MEDIA_TYPES.has(b.type) && !isLinkMedia(b.type))) && str(b.src).startsWith(IMPORT_IMG)
   const want = new Map()
   for (const nd of nodes.values()) for (const b of nd.blocks) if (isFileBlock(b)) want.set(decodeURIComponent(b.src.slice(IMPORT_IMG.length)), { image: b.type === 'image', src: '', size: 0 })
+  const coverPath = (nd) => (nd.cover && nd.cover.src.startsWith(IMPORT_IMG) ? decodeURIComponent(nd.cover.src.slice(IMPORT_IMG.length)) : '')
+  for (const nd of nodes.values()) { const c = coverPath(nd); if (c && !want.has(c)) want.set(c, { image: true, src: '', size: 0 }) }
   let k = 0
   for (const [path, w] of want) {
     importHalt(o)
@@ -287,10 +309,12 @@ async function importReadTree(entries, o, prog, R) {
       R.files++
     } catch { R.skipped.push(tt('{path} — 파일을 읽지 못했습니다', { path })) }
   }
+  const inlineImg = (src) => { const key = 'img-' + cyrb53(src).toString(36); S.doc.assets[key] = src; return 'asset:' + key }
   for (const nd of nodes.values()) {
+    if (nd.cover) nd.cover.src = coverPath(nd) ? want.get(coverPath(nd)).src : /^data:/i.test(nd.cover.src) ? inlineImg(nd.cover.src) : nd.cover.src
     for (const b of nd.blocks) {
       if (isFileBlock(b)) { const w = want.get(decodeURIComponent(b.src.slice(IMPORT_IMG.length))); b.src = w ? w.src : ''; if (w && w.size) b.size = w.size }
-      else if (b.type === 'image' && /^data:image\//i.test(b.src)) { const key = 'img-' + cyrb53(b.src).toString(36); S.doc.assets[key] = b.src; b.src = 'asset:' + key }
+      else if (b.type === 'image' && /^data:image\//i.test(b.src)) b.src = inlineImg(b.src)
     }
     nd.blocks = nd.blocks.filter((b) => !(b.type === 'image' || (MEDIA_TYPES.has(b.type) && !isLinkMedia(b.type))) || b.src)
   }
@@ -362,6 +386,7 @@ function importMergeDoc(doc, parent) {
   const block = (b) => {
     const c = { ...b, id: bmap.get(b.id) || b.id }
     if (c.type === 'page' && map.has(c.page)) c.page = map.get(c.page)
+    if (c.type === REF_TYPE) { if (map.has(c.page)) c.page = map.get(c.page); if (c.block && bmap.has(c.block)) c.block = bmap.get(c.block) } // 끼워 넣기(block-refs.js)
     if (c.type === 'database' && map.has(c.db)) c.db = map.get(c.db)
     if (c.type === 'database' && Array.isArray(c.views)) c.views = c.views.map(subOpenFix).map((v) => (isObj(v) && map.has(v.db) ? { ...v, db: map.get(v.db) } : v)) // 링크된 보기의 하위 항목 펼침 상태 · 탭의 원본
     for (const k of ['src', 'thumb', 'icon']) if (typeof c[k] === 'string') c[k] = asset(c[k]) // 이미지·미디어·북마크 썸네일·콜아웃 아이콘
@@ -371,7 +396,7 @@ function importMergeDoc(doc, parent) {
       for (const k of ['src', 'thumb', 'icon']) if (typeof u[k] === 'string') u[k] = asset(u[k])
       return u
     })
-    return fixParts(c)
+    return fixParts(plgNodeMapped(c, (id) => map.get(id) || id)) // 커스텀 블록의 데이터 연결
   }
   return doc.pages.map((p) => {
     const q = { ...p, id: map.get(p.id) || p.id, parent: p.parent ? map.get(p.parent) || p.parent : parent }
@@ -380,7 +405,7 @@ function importMergeDoc(doc, parent) {
     if (isObj(q.db) && Array.isArray(q.db.props) && q.db.props.some((x) => x.type === 'relation' && map.has(x.db))) q.db = { ...q.db, props: q.db.props.map((x) => (x.type === 'relation' && map.has(x.db) ? { ...x, db: map.get(x.db) } : x)) } // 관계형의 대상 DB
     if (isObj(q.db) && map.size && Array.isArray(q.db.props)) q.db = { ...q.db, props: btnRemapProps(q.db.props, (id) => map.get(id) || id) } // 버튼 단계가 가리키는 DB · 페이지 · 행
     if (isObj(q.db) && map.size && isObj(q.db.layout)) q.db = { ...q.db, layout: rowLayoutRemapped(q.db.layout, (id) => map.get(id) || id) } // 레이아웃 탭이 보여 주는 DB
-    if (isObj(q.db) && Array.isArray(q.db.views) && map.size) q.db = { ...q.db, views: q.db.views.map(subOpenFix) } // 하위 항목의 펼침 상태(subitems·deps 설정은 속성 id라 그대로 맞는다)
+    if (isObj(q.db) && Array.isArray(q.db.views) && map.size) q.db = { ...q.db, views: q.db.views.map((v) => plgNodeMapped(subOpenFix(v), (id) => map.get(id) || id)) } // 하위 항목의 펼침 상태(subitems·deps 설정은 속성 id라 그대로 맞는다)
     if (isObj(p.props)) q.props = rowProps(p)
     if (Array.isArray(p.comments)) q.comments = p.comments.map((t) => (t.block && bmap.has(t.block) ? { ...t, block: bmap.get(t.block) } : t))
     const owner = dbOf.get(p.parent)
@@ -453,6 +478,8 @@ async function importApply(tree, docs, o, R) {
     const byId = new Map(nodes.map((nd) => [nd.id, nd]))
     for (const nd of nodes) {
       if (nd.icon && nd.isRow) nd.page.icon = nd.icon
+      const cv = nd.cover || (nd.src && nd.src.cover) // src: 베이스의 사본 행 → 원래 노트
+      if (cv && cv.src) { nd.page.cover = cv.src; if (cv.pos != null && cv.pos !== 50) nd.page.coverPos = cv.pos }
       if (nd.tags && nd.tags.length) setPageTags(nd.page, [...pageTags(nd.page), ...nd.tags])
       if (nd.kind === 'db' || nd.kind === 'obsdb') continue
       if (!nd.isRow) R.pages++
@@ -532,7 +559,7 @@ async function importFiles(files, opt = {}) {
       const ext = extOf(f.name)
       try {
         if (ext === 'html' || ext === 'htm') {
-          const r = await readDocFile(f) // offidia 문서: 큰 파일은 조각으로 읽고 자산 블록도 함께(core-fileformat.js)
+          const r = await readDocFile(f, { name: f.name }) // offidia 문서: 큰 파일은 조각으로 읽고 자산 블록도 함께(core-fileformat.js). 잠긴 문서면 암호를 묻는다(doc-crypt.js)
           if (r.body === null) entries.push({ name: f.name, bytes: async () => new Uint8Array(await f.arrayBuffer()) }) // 보통 HTML 페이지
           else { const d = r.body ? parseDocText(r.body, r.assets) : null; if (d) addDoc(d); else R.skipped.push(tt('{name} — 문서 블록이 비었거나 읽을 수 없습니다', { name: f.name })) }
           continue
@@ -651,7 +678,7 @@ function openImportDialog() {
     input.click() // 클릭(사용자 제스처) 안에서
     return true
   }
-  modal({ title: tt('가져오기'), body, actions: [{ label: tt('취소') }, { label: tt('노션에서…'), run: () => { void notionImportFlow({ parent: where.value || null }); return true } },
+  modal({ title: tt('가져오기'), icon: 'download', head: true, cls: 'xp imp', body, actions: [{ label: tt('취소') }, { label: tt('노션에서…'), run: () => { void notionImportFlow({ parent: where.value || null }); return true } },
     { label: tt('offidia에서…'), run: () => { offidiaPickFile({ parent: where.value || null }); return true } }, // 파일을 고른 뒤 페이지를 고른다(import-offidia.js)
     { label: tt('폴더 선택…'), run: () => pick(true) }, { label: tt('파일 선택…'), primary: true, run: () => pick(false) }] })
 }

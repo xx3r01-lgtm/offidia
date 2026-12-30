@@ -16,6 +16,7 @@ block-table.css
 block-columns.css
 block-toc-breadcrumb.css
 block-equation.css
+block-meeting.css
 popups.css
 icon-cover.css
 search.css
@@ -31,6 +32,8 @@ cloud.css
 app-update.css
 settings.css
 plugins.css
+status-bar.css
+right-side.css
 db-base.css
 db-view-table.css
 db-view-board.css
@@ -57,8 +60,13 @@ mentions.css
 links.css
 people.css
 backlinks.css
+block-refs.css
+doc-crypt.css
+sync-p2p.css
+share.css
 comments.css
 icons.css
 datetime.css
 motion.css
+text-dir.css
 responsive-print.css

@@ -4,9 +4,9 @@
 // offidia.html을 WebDAV 서버(Apache · nginx의 dav 모듈, Caddy, rclone serve webdav, dufs …)에 올려 두고 http(s)로 열면,
 // 편집 내용을 그 주소에 PUT으로 다시 쓴다. TiddlyWiki의 PUT saver와 같은 방식이다.
 // · 알아보기: 페이지 주소에 OPTIONS를 보내 DAV 머리글이 오면 쓸 수 있는 서버로 본다(davDetect).
-//   부팅 때는 인증 정보를 싣지 않고 묻는다. 그래야 브라우저 로그인 창이 뜨지 않는다. 401이 오면:
-//     페이지도 로그인해서 열었으면(HEAD도 401) 브라우저가 인증 정보를 이미 갖고 있으니, 실어서 다시 묻는다(창이 뜨지 않는다).
-//     페이지는 로그인 없이 열렸으면 지금 물을 때 로그인 창이 뜬다. 그래서 편집하려 할 때(interactive) 묻는다.
+//   부팅 때는 인증 정보를 싣지 않고 묻는다. 그래야 브라우저 로그인 창이 뜨지 않는다. DAV라는 답이 오지 않으면:
+//     페이지도 로그인해서 열었으면(HEAD도 막힌다: 401, 또는 Cloudflare Access처럼 쿠키로 막는 곳의 403 · 로그인 페이지로 넘기기) 브라우저가 인증 정보를 이미 갖고 있으니, 실어서 다시 묻는다(창이 뜨지 않는다).
+//     페이지는 로그인 없이 열렸는데 OPTIONS만 401이면 지금 물을 때 로그인 창이 뜬다. 그래서 편집하려 할 때(interactive) 묻는다.
 // · 같은 출처라 CORS가 필요 없고, 로그인은 브라우저의 HTTP 인증이 맡는다. offidia는 아이디 · 비밀번호를 받지도 저장하지도 않는다.
 // · 저장 엔진(sync-file.js)은 그대로 쓴다. 클라우드처럼 "파일 핸들처럼 생긴 것"(davHandle)을 F.handle에 꽂는다.
 //     스탬프(rev)는 ETag다(없으면 Last-Modified). 정보는 HEAD, 읽기는 GET, 쓰기는 PUT으로 한다.
@@ -18,7 +18,7 @@
 //     PUT 응답에 ETag가 없으면 HEAD로 새 버전을 읽는다. 크기가 우리가 쓴 것과 다르면(다른 곳에서 곧바로 또 저장했다)
 //     버전을 "모름"(?…)으로 둔다. 다음 감시 · 쓰기가 서버의 내용을 다시 견준다.
 //     ETag도 Last-Modified도 주지 않는 서버에서는 다른 곳의 변경을 알아채지 못한다(마지막에 쓴 쪽이 남는다).
-// · 서버에 올리지 못한 변경은 클라우드처럼 이 브라우저의 임시본에도 남긴다(app-mode-save.js의 draftWanted).
+// · 서버에 올리지 못한 변경은 클라우드처럼 이 브라우저의 임시본에도 남긴다(browser-draft.js의 draftWanted).
 // · 상태 표시 메뉴에서 연결을 끊으면 이 주소에는 다음에 열 때도 저절로 잇지 않는다(localStorage offidia:dav-off:<경로>).
 //   연결 안내에서 다시 이으면 지운다.
 const DAV_PAGE = /^https?:$/.test(location.protocol)
@@ -180,17 +180,17 @@ function davHandle(target, initial) {
 }
 
 const davAddressKey = () => 'offidia:dav-address:' + (cloudHome || S.doc.docId)
-// 주소로 이은 곳의 기록 { url, mirror?, ahead? }: 이 HTML 파일에도 함께 저장하는지 · 이 파일이 서버보다 앞서 있는지(cloud-mirror.js).
+// 주소로 이은 곳의 기록 { url, mirror?, ahead?, fp? }: 이 HTML 파일에도 함께 저장하는지 · 이 파일이 서버보다 앞서 있는지 · 이 파일의 지문(cloud-mirror.js).
 // 클라우드의 cloud-link와 같은 자리(부팅 때 문서의 docId)에 둔다. 주소는 물음표 뒤(토큰이 들 수 있다)를 빼고 견준다
 const davLinkKey = () => 'offidia:dav-link:' + (cloudHome || S.doc.docId)
 const davLinkUrl = (href) => { try { const u = new URL(href); return u.origin + u.pathname } catch { return '' } }
 function davLink(hd = F.handle) {
-  const l = lsGet(davLinkKey(), null), url = hd && hd.davTarget ? davLinkUrl(hd.davTarget) : ''
+  const l = linkRead(davLinkKey()), url = hd && hd.davTarget ? davLinkUrl(hd.davTarget) : ''
   return url && isObj(l) && l.url === url ? l : null
 }
 /** 주소로 이었다: 같은 주소의 기록은 그대로 두고(함께 저장 설정), 다른 주소면 새로 쓴다 */
 function davLinkSet(hd) {
-  if (!davLink(hd)) lsSet(davLinkKey(), { url: davLinkUrl(hd.davTarget) })
+  if (!davLink(hd)) linkWrite(davLinkKey(), { url: davLinkUrl(hd.davTarget) })
 }
 
 function davAddressPane() {
@@ -220,6 +220,7 @@ async function davConnectAddress(address,user,password) {
     const initial = await davRead(target, 'blob')
     if (!initial.rev.startsWith('"')) throw new Error(tt('문서를 읽었지만 안전하게 저장하려면 서버가 강한 ETag를 제공하고 CORS에서 노출해야 합니다.'))
     const parsed = await readDocFile(initial.text, { assets: false })
+    if (parsed.needPass) throw new Error(tt('{name}은(는) 암호로 잠겨 있어 연결하지 않았습니다. 다시 연결하면서 암호를 넣으세요.', { name: target.name }))
     if (!parseDocText(parsed.body || '')) throw new Error(tt('주소에 올바른 Offidia HTML 문서가 없습니다.'))
     if (F.handle && dirty()) {
       await flush()
@@ -247,12 +248,19 @@ async function davDetect(interactive) {
   if (DAV.state === 'yes') return true
   if (DAV.state === 'auth' && !interactive) return false
   try {
-    let res = await davFetch('OPTIONS', { credentials: 'omit' })
-    if (res.status === 401) {
-      if (!interactive && (await davFetch('HEAD', { credentials: 'omit' })).status !== 401) { DAV.state = 'auth'; return false }
+    // 로그인 페이지(다른 출처)로 넘기면 CORS에 막혀 연결 실패로 보인다: 막힌 것으로 치고 아래에서 가린다
+    const bare = (method) => davFetch(method, { credentials: 'omit' }).catch(() => null)
+    const isDav = (r) => !!r && r.ok && !!str(r.headers.get('dav')).trim()
+    let res = await bare('OPTIONS')
+    if (!isDav(res)) {
+      const page = interactive ? null : await bare('HEAD')
+      if (page && page.ok) { // 페이지는 로그인 없이 열린다: 인증 정보를 실으면 로그인 창이 뜰 수 있다
+        DAV.state = !res ? '' : res.status === 401 ? 'auth' : 'no'
+        return false
+      }
       res = await davFetch('OPTIONS')
     }
-    DAV.state = res.ok && str(res.headers.get('dav')).trim() ? 'yes' : res.status === 401 ? 'auth' : 'no'
+    DAV.state = isDav(res) ? 'yes' : res.status === 401 ? 'auth' : 'no'
   } catch { /* 연결 실패: 정하지 않고 다음에 다시 묻는다 */ }
   return DAV.state === 'yes'
 }

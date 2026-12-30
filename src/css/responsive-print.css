@@ -1,8 +1,19 @@
-@media (max-width:760px){.page{padding:40px 22px 40vh}.sidebar{position:absolute;z-index:40;height:100%;max-width:calc(100vw - 48px);box-shadow:var(--shadow)}body:not(.side-hidden) .main::after{content:'';position:absolute;inset:0;z-index:39;background:rgba(15,15,15,.35)}}
-@media print{.sidebar,.topbar,.banner,.gutter{display:none!important}.scroller{overflow:visible}.page{padding:0}}
+@media (max-width:760px){.page{padding:40px 22px 40vh}.sidebar{position:absolute;z-index:40;height:100%;max-width:calc(100vw - 48px);box-shadow:var(--shadow)}body:not(.side-hidden) #app > main.main::after{content:'';position:absolute;inset:0;z-index:39;background:rgba(15,15,15,.35)}}
+/* 좁은 화면: 검색 · 라이브러리 · 할 일 · 가져오기 창은 전체 화면을 채운다(설정의 전체 화면 쪽지와 같은 여백 규칙) */
+@media (max-width:760px){
+  .modal.search,.modal.xp.lib,.modal.xp.tasks,.modal.xp.imp{position:fixed;inset:0;width:auto;height:100vh;height:100dvh;max-width:none;max-height:none;border-radius:0;background:var(--bg);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+    padding-top:calc(12px + env(safe-area-inset-top));padding-bottom:calc(12px + env(safe-area-inset-bottom));padding-left:calc(14px + env(safe-area-inset-left));padding-right:calc(14px + env(safe-area-inset-right))}
+  .modal.search,.modal.xp.imp{display:flex;flex-direction:column}
+  .modal.search>.xp-head,.modal.search>.sf,.modal.xp.lib>.xp-head,.modal.xp.tasks>.xp-head,.modal.xp.imp>.xp-head,.modal.xp.imp>.acts{flex:none}
+  .modal.search>.results{flex:1;min-height:0;max-height:none;overflow:auto;margin-bottom:0}
+  .modal.xp.imp>.x-form{flex:1;min-height:0;overflow:auto;margin-bottom:0}
+  .modal.xp.lib .xp-x,.modal.xp.tasks .xp-x,.modal.search .xp-x,.modal.xp.imp .xp-x{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border-radius:8px}
+  .modal.xp.lib .xp-x .icn,.modal.xp.tasks .xp-x .icn,.modal.search .xp-x .icn,.modal.xp.imp .xp-x .icn{width:18px;height:18px}
+}
+@media print{.sidebar,.topbar,.botbar,.rside,.banner,.gutter{display:none!important}.scroller{overflow:visible}.page{padding:0}}
 @media print{#app{display:block;height:auto;overflow:visible}.page{max-width:none}.page-tools,.menu,.toast,.modal-back,.drop-cover{display:none!important}}
 /* 인쇄 다듬기: 배경색(콜아웃·코드·색 블록·알약)을 그대로 찍고, 떠 있는 창·빈 자리 안내·편집 도구는 뺀다 */
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{height:auto}.main{display:block}.dbpop,.fmtbar,.add-hint,.backlinks,.cm-page,.db-tab:not(.on),.db-gut,.db-full,.db-more,.remind-banner{display:none!important}.db-table,.db-table.selable{margin-left:0;overflow:visible}.db-table.selable>.db-add-row,.db-table.selable>.db-count,.db-table.selable>.db-empty{margin-left:0}.blk[data-type=callout]:not(.has-kids),.blk[data-type=image],.blk[data-type=equation],.blk[data-type=quote],.db-tr,.db-card,.db-gcard,.tbl tr{break-inside:avoid}.blk[data-type=h1],.blk[data-type=h2],.blk[data-type=h3]{break-after:avoid}}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{height:auto}.main{display:block}.dbpop,.fmtbar,.add-hint,.backlinks,.cm-page,.db-tab:not(.on),.db-gut,.db-full,.db-more,.remind-banner{display:none!important}.db-table,.db-table.selable{margin-inline-start:0;overflow:visible}.db-table.selable>.db-add-row,.db-table.selable>.db-count,.db-table.selable>.db-empty{margin-inline-start:0}.blk[data-type=callout]:not(.has-kids),.blk[data-type=image],.blk[data-type=equation],.blk[data-type=quote],.db-tr,.db-card,.db-gcard,.tbl tr{break-inside:avoid}.blk[data-type=h1],.blk[data-type=h2],.blk[data-type=h3]{break-after:avoid}}
 /* 내보내기 → PDF: 화면의 앱 대신 인쇄용 사본(.print-root)만 찍는다 */
 @media print{body.x-printing{height:auto;background:#fff}body.x-printing>:not(.print-root){display:none!important}body.x-printing>.print-root{display:block}}
 /* 인쇄: 넓은 데이터베이스 표는 쪽 폭에 맞게 열을 너비 비율대로 줄이고 칸 안에서 줄바꿈한다(가로 스크롤이 없는 종이에서 오른쪽 열이 잘리지 않게) */

@@ -188,7 +188,7 @@ function writeClipboard(dt, list) {
     const k = b.type === 'image' && str(b.src).startsWith('asset:') ? b.src.slice(6) : null
     if (k && S.doc.assets[k]) assets[k] = S.doc.assets[k]
     mediaClipAssets(b, assets)
-    if (b.type === 'page') { const p = pageById(b.page); if (p) pages[b.page] = { title: p.title, icon: p.icon } }
+    if (b.type === 'page' || b.type === REF_TYPE) { const p = pageById(b.page); if (p) pages[b.page] = { title: p.title, icon: p.icon } }
     if (b.type === 'database') { const p = pageById(b.db); if (p) pages[b.db] = { title: p.title, icon: p.icon } }
   }
   dt.setData(CLIP_TYPE, JSON.stringify({ format: 'offidia/blocks', blocks: list, assets, pages }))
@@ -223,7 +223,7 @@ function onScrollerMouseDown(e) {
     if (t.closest('.g-add')) startRubber(e)
     return
   }
-  if (t === sc && e.clientX > sc.getBoundingClientRect().left + sc.clientWidth) return // 스크롤 막대
+  if (t === sc && (isRtlEl(sc) ? e.clientX < sc.getBoundingClientRect().left + sc.offsetWidth - sc.clientWidth : e.clientX > sc.getBoundingClientRect().left + sc.clientWidth)) return // 스크롤 막대(오른쪽에서 왼쪽 화면은 왼쪽)
   const toggleId = blockToggleClickId(e)
   if (toggleId) {
     e.preventDefault()
