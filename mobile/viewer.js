@@ -145,6 +145,8 @@ window.offidiaMobile = (() => {
 
   async function request(record, method, headers, data, credentials) {
     const url = endpoint(record.url)
+    // Android asks for gzip by itself, and compressing servers then change the ETag (W/"x", "x-gzip")
+    headers['Accept-Encoding'] = 'identity'
     const secret = credentials ?? (record.auth ? await OffidiaCredentials.get({ id: record.id }) : null)
     if (secret?.username) {
       if (url.protocol !== 'https:') throw new Error(renderer.tt('인증이 필요한 WebDAV는 HTTPS로 연결하세요.'))
@@ -163,40 +165,67 @@ window.offidiaMobile = (() => {
     return response
   }
 
-  const responseEtag = response => Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'etag')?.[1]
+  const responseHeader = (response, name) => Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1]
+
+  // The same rules as the web app (davTag and davMeta in src/js/sync-dav.js):
+  // an ETag without the marks compression adds, or Last-Modified ('m…') when the server gives no ETag
+  function etagOf(value) {
+    const tag = String(value ?? '').trim().replace(/^W\//, '')
+    return /^".*"$/.test(tag) ? tag.replace(/[-;](gzip|br|deflate|zstd)"$/, '"') : ''
+  }
+  const storedVersion = value => (value?.startsWith('m') ? value : etagOf(value))
+  function responseVersion(response) {
+    const modified = Date.parse(responseHeader(response, 'last-modified') || '') || 0
+    return etagOf(responseHeader(response, 'etag')) || (modified ? 'm' + modified : '')
+  }
 
   async function fetchRemote(record, credentials) {
     const url = endpoint(record.url)
     const headers = { 'Cache-Control': 'no-cache' }
-    if (record.etag) headers['If-None-Match'] = record.etag
+    const known = storedVersion(record.etag)
+    if (known.startsWith('"')) headers['If-None-Match'] = known
     const response = await request(record, 'GET', headers, undefined, credentials)
     if (response.status === 304) return null
     if (response.status !== 200) throw new Error(renderer.tt('동기화 실패 (HTTP {status})', { status: response.status }))
+    const etag = responseVersion(response)
+    if (known && known === etag) return null
     const name = /\.json$/i.test(url.pathname) ? 'remote.json' : 'remote.html'
     const data = typeof response.data === 'string' ? response.data : JSON.stringify(response.data)
     const doc = await renderer.parse(name, data)
     if (record.docId && record.docId !== doc.docId) throw new Error(renderer.tt('서버 주소에서 다른 Offidia 문서가 반환되었습니다.'))
-    return { doc, etag: responseEtag(response), shell: data, plugins: name === 'remote.html' ? renderer.pluginsOf(data) : undefined }
+    return { doc, etag, shell: data, plugins: name === 'remote.html' ? renderer.pluginsOf(data) : undefined }
   }
 
   async function pushRemote(record) {
     const previous = await fetchRemote({ ...record, etag: undefined })
-    if (!record.etag || record.etag.startsWith('W/') || record.etag !== previous.etag) {
+    const base = storedVersion(record.etag)
+    if (!base || base !== previous.etag) {
       throw new Error(renderer.tt('서버 버전을 확인할 수 없거나 다른 곳에서 수정했습니다. 기기의 변경 내용은 보관했습니다.'))
     }
     const doc = await read(record)
     const json = /\.json$/i.test(endpoint(record.url).pathname)
     const data = json ? JSON.stringify(doc) : renderer.portable(previous.shell, doc)
     if (!data) throw new Error(renderer.tt('서버 문서 형식을 유지할 수 없어 업로드를 중단했습니다.'))
-    const response = await request(record, 'PUT', {
-      'If-Match': record.etag,
+    const put = conditional => request(record, 'PUT', {
+      ...(conditional && { 'If-Match': base }),
       'Content-Type': json ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8',
     }, data)
+    const latest = () => fetchRemote({ ...record, etag: undefined })
+    let response = await put(base.startsWith('"'))
+    // Some servers refuse If-Match even when nothing changed: check again, then write without it (as the web app does)
+    if (response.status === 412 && (await latest()).etag === base) response = await put(false)
     if (response.status < 200 || response.status >= 300) throw new Error(renderer.tt('업로드 실패 (HTTP {status}). 기기의 변경 내용은 보관했습니다.', { status: response.status }))
+    let etag = etagOf(responseHeader(response, 'etag'))
+    if (!etag) {
+      // Many servers send no ETag after a PUT. Without a new version every later upload would be refused.
+      const written = await latest()
+      const sent = await renderer.parse(json ? 'remote.json' : 'remote.html', data)
+      if (JSON.stringify(written.doc) === JSON.stringify(sent)) etag = written.etag
+    }
     await mutate(async () => {
       const current = state.documents.find(doc => doc.id === record.id)
       if (current?.url !== record.url || !current.pending) return
-      await replace({ ...current, etag: responseEtag(response), pending: current.snapshot !== record.snapshot })
+      await replace({ ...current, etag, pending: current.snapshot !== record.snapshot })
       renderer.refreshStatus()
     })
   }
