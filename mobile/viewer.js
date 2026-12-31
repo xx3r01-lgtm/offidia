@@ -156,10 +156,11 @@ window.offidiaMobile = (() => {
     try {
       response = await CapacitorHttp.request({
         method, url: url.href, headers, data, responseType: 'text',
-        connectTimeout: 8000, readTimeout: 12000, disableRedirects: true,
+        // The web app's limits (src/js/sync-dav.js): a server may answer an upload only after it has stored the whole file
+        connectTimeout: 20000, readTimeout: method === 'PUT' ? 120000 : 20000, disableRedirects: true,
       })
-    } catch {
-      throw new Error(renderer.tt('동기화 서버에 연결할 수 없습니다. 보관한 문서는 오프라인에서 열 수 있습니다.'))
+    } catch (reason) {
+      throw new Error(renderer.tt('동기화 서버에 연결할 수 없습니다. 보관한 문서는 오프라인에서 열 수 있습니다.') + ` (${method}: ${reason?.message || reason})`)
     }
     if (response.status === 401 || response.status === 403) throw new Error(renderer.tt('WebDAV 인증을 확인하세요. 연결을 해제한 뒤 다시 연결할 수 있습니다.'))
     return response
@@ -199,10 +200,18 @@ window.offidiaMobile = (() => {
   async function pushRemote(record) {
     const previous = await fetchRemote({ ...record, etag: undefined })
     const base = storedVersion(record.etag)
-    if (!base || base !== previous.etag) {
+    const doc = await read(record)
+    const uploaded = JSON.stringify(previous.doc) === JSON.stringify(doc)
+    if (!uploaded && (!base || base !== previous.etag)) {
       throw new Error(renderer.tt('서버 버전을 확인할 수 없거나 다른 곳에서 수정했습니다. 기기의 변경 내용은 보관했습니다.'))
     }
-    const doc = await read(record)
+    const done = etag => mutate(async () => {
+      const current = state.documents.find(doc => doc.id === record.id)
+      if (current?.url !== record.url || !current.pending) return
+      await replace({ ...current, etag, pending: current.snapshot !== record.snapshot })
+      renderer.refreshStatus()
+    })
+    if (uploaded) return done(previous.etag)
     const json = /\.json$/i.test(endpoint(record.url).pathname)
     const data = json ? JSON.stringify(doc) : renderer.portable(previous.shell, doc)
     if (!data) throw new Error(renderer.tt('서버 문서 형식을 유지할 수 없어 업로드를 중단했습니다.'))
@@ -222,12 +231,7 @@ window.offidiaMobile = (() => {
       const sent = await renderer.parse(json ? 'remote.json' : 'remote.html', data)
       if (JSON.stringify(written.doc) === JSON.stringify(sent)) etag = written.etag
     }
-    await mutate(async () => {
-      const current = state.documents.find(doc => doc.id === record.id)
-      if (current?.url !== record.url || !current.pending) return
-      await replace({ ...current, etag, pending: current.snapshot !== record.snapshot })
-      renderer.refreshStatus()
-    })
+    await done(etag)
   }
 
   async function refreshAll() {
